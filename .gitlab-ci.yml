@@ -161,6 +161,39 @@ main-evaluation-release:
   rules:
     - if: '$CI_SERVER_HOST == "git.tak.gov" && $CI_PROJECT_PATH == "weartak-plugins/weartak-plugin-aster" && $CI_COMMIT_BRANCH == "main" && $CI_DEFAULT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_PIPELINE_SOURCE == "push"'
 
+signed-emulator-qualification:
+  extends: .android
+  stage: release
+  needs:
+    - job: native-evaluation
+      artifacts: true
+    - job: validate-plugin
+      artifacts: true
+    - job: host-contract-check
+      artifacts: false
+    - job: ci-contract-check
+      artifacts: false
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y --no-install-recommends python3
+    - python3 ci/package_qualification.py --check-scope
+    - !reference [.android, before_script]
+    - export WEARTAK_RELEASE_KEYSTORE_FILE="$CI_PROJECT_DIR/app/weartak.keystore"
+    - sh ci/prepare_signing.sh
+  script:
+    - sha256sum --check build/native-inputs.sha256
+    - python3 ci/package_qualification.py
+  after_script:
+    - rm -f -- "$CI_PROJECT_DIR/app/weartak.keystore"
+  artifacts:
+    when: on_success
+    expire_in: 7 days
+    access: maintainer
+    paths:
+      - build/qualification-apks/
+  rules:
+    - if: '$CI_SERVER_HOST == "git.tak.gov" && $CI_PROJECT_PATH == "weartak-plugins/weartak-plugin-aster" && $CI_COMMIT_BRANCH == "main" && $CI_DEFAULT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true" && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api") && $ASTER_SIGNED_QUALIFICATION == "true"'
+
 publish-github-evaluation:
   stage: publish
   image: python:3.12-slim

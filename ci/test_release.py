@@ -103,6 +103,12 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(release.PublishError):
             release.artifact(self.root, STATE)
 
+    def test_qualification_channel_is_never_accepted_by_publisher(self):
+        provenance = self.apk.with_name(self.apk.name + ".provenance.txt")
+        provenance.write_text(provenance.read_text().replace("channel=evaluation", "channel=qualification"))
+        with self.assertRaises(release.PublishError):
+            release.artifact(self.root, STATE)
+
     def test_auth_preflight_does_not_read_artifacts_or_publish(self):
         api = FakeGitHub(self.apk, self.digest)
         with (

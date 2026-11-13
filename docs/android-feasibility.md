@@ -1416,6 +1416,32 @@ replay, and neither `ACCEPTED` nor `DUPLICATE` establishes durable delivery.
 No live provisioning, new release, physical networking or watch writes were
 performed for these additions. README remains unchanged.
 
+### Protected matching-certificate emulator qualification lane
+
+`signed-emulator-qualification` is an explicit protected-main-only web/API job.
+After its CI configuration reaches protected main, select `main` in
+[Run pipeline](https://git.tak.gov/weartak-plugins/weartak-plugin-aster/-/pipelines/new)
+and set `ASTER_SIGNED_QUALIFICATION=true`. Push and merge-request pipelines cannot
+run this signing job. The ordinary push-only evaluation publisher cannot run
+in this web/API qualification pipeline.
+
+The job waits for native, Android validation, host-contract and CI-contract
+checks. It verifies all three same-pipeline emulator APK hashes, signatures,
+package/version identities and native bytes before re-signing with existing
+protected signing inputs. It then verifies the exact pinned canonical core
+certificate, package/version, x86_64-only native bytes and Aster legal assets.
+Production Gradle signing/ABI packaging remains unchanged.
+
+Outputs are isolated in `build/qualification-apks`, restricted to Maintainers
+and expire after seven days. Each APK has a SHA256 and JSON provenance recording
+source/pipeline/job, input/output hashes, certificate and qualification-only
+scope. No qualification output is published, installed on watches or advertised
+as operational. These APKs retain debug-only synthetic probes; matching signing
+does not establish actual-core integration, durable delivery or watch readiness.
+Execution still requires a separately qualified signed ARM64 core host artifact
+on authorized disposable emulator hardware. This lane is not yet evidence that
+such artifacts have been built or actual-core qualification has passed.
+
 ### First real Android pilot execution: publication storage bound
 
 Canonical pipeline 1855735 at
