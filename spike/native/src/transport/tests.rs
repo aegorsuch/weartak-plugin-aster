@@ -108,8 +108,8 @@ fn persistent_two_node_publish_replay_ack_and_restart() {
     assert!(b.poll().unwrap().is_none(), "acknowledgment must survive restart");
     a.close().unwrap();
     drop(a);
+    assert_eq!(identity_a, pilot_identity(&state_a, &bundle_a).unwrap());
     let mut a = PilotPeer::start(state_a, &bundle_a, address_a, peer_a).unwrap();
-    assert_eq!(identity_a, pilot_identity(&scratch.0.join("a"), &bundle_a).unwrap());
     assert_eq!(event_id, a.publish("synthetic-one", first.to_vec()).unwrap());
     let mut second = vec![0; MAX_ENVELOPE];
     second[..4].copy_from_slice(b"WAT1");

@@ -1372,7 +1372,9 @@ and debug-only emulator APKs, with hashes. These are not signed operational
 release/watch artifacts and are not published by the release workflow.
 `describePilot` describes public carrier/mission IDs from the exact selected
 pilot state directory; it rejects a nonpilot authority before creating state.
-The native peer tests check stable identity across restart.
+Description requires a stopped mission: a running node holds the bundle's
+exclusive custody lease. The native peer tests check stable identity between
+shutdown and restart, not by opening a second live mission handle.
 
 The app's debug-only `AsterPilotInstrumentation` and the peer probe's
 `pilot-exchange` stage refuse physical hardware and restrict exchange to
