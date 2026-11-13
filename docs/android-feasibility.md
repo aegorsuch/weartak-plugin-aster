@@ -1236,8 +1236,7 @@ Startup now also requires the known public deterministic fixture authority
 creation or networking. This prevents accidentally treating an unprotected
 nonpilot mission bundle as supported operational provisioning. An independent
 synthetic-authority negative test covers rejection without changing the source
-bundle or creating node state; this added guard still needs a fresh native CI
-run after the successful job recorded below.
+bundle or creating node state.
 
 Native CI now runs loopback two-peer tests before Android cross-builds.
 The tests target authenticated publisher/logical-key/payload preservation,
@@ -1288,8 +1287,7 @@ Linux CI; they use an in-process fake host, not cross-UID Binder or real CoT
 ingestion. Android filesystem/JNI execution remains a separate qualification
 gate. No service registers or advertises this unfinished pilot transport.
 The first canonical Linux execution passed all 12 cases with no skips,
-including the four inbox/ingress cases; subsequent budget changes require a
-fresh canonical pass.
+including the four inbox/ingress cases.
 
 `AsterPilotHostSession` adds a separately testable outbound Binder callback
 adapter. Its caller must first verify the host initialization UID, package
@@ -1311,8 +1309,39 @@ retry, byte snapshots, caller/session/close fences, deadlines, failure semantics
 and both CoT/chat framing. These are JVM contract tests, not actual host
 registration, JNI execution or a service lifecycle/provisioning implementation.
 
+Canonical pipeline [1855626](https://git.tak.gov/weartak-plugins/weartak-plugin-aster/-/pipelines/1855626)
+passed all required jobs at `e87a72a3e71371d1db35577ae84dfd32871b491d`.
+Native job 7901728 passed all three synthetic tests, including the authority
+rejection case, and rebuilt ARMv7/ARM64 release libraries. Host job 7901727
+reported 18 passed, zero failed and zero skipped, covering the negotiated
+byte boundaries, retained inbox and outbound callback adapter. Each job
+succeeded after one retry of a runner-system failure; the earlier pod failures
+were not source-test failures. This establishes current-source Linux/JVM and
+cross-build evidence only, not Android JNI execution or actual host/watch
+qualification. The service route remains unregistered.
+
+Service initialization now authenticates an offered optional transport
+extension before extracting or retaining its Binder. The actual calling UID
+must match the claimed UID and the installed host package's UID; Android's
+package-signature comparison must match the plugin's signing identity.
+This supplements, not replaces, the manifest's signature-protected service.
+Missing optional transport extras preserve legacy diagnostics; malformed,
+unsupported or dead offered extensions fail explicitly at initialization.
+The plugin does not accept a claimed UID as authentication.
+
+The authenticated Binder has a death lease, and replacement, shutdown,
+unbind and destruction release retained leases and host callbacks.
+Generation fences reject initialization that races an unbind/replacement;
+an old detached plugin Binder cannot retain a new transport lease.
+No capability query, route registration or networking occurs during this
+discovery. JVM cases use simulated package signatures/callers/death, plus
+service initialization/teardown; this is not cross-UID Android verification.
+Native ownership, explicit distinct-node provisioning and runtime route
+wiring still gate transport activation.
+
 The core ingress owner reports a separate host-only reserve/commit repair on
-WEARTAK-299, with its tests awaiting the exact pinned SDK. This is not a
+WEARTAK-299, with its tests awaiting the exact pinned SDK. The coordinator
+reconfirmed no newer passed tests or canonical merged host revision. This is not a
 validated change to the host revision pinned above. Even after that repair,
 admission remains in memory: a crash between the side effect and commit may
 replay, and neither `ACCEPTED` nor `DUPLICATE` establishes durable delivery.

@@ -10,7 +10,7 @@ import com.weartak.plugin.sdk.lifecycle.PluginLifecycleMachine
 
 class AsterWearTakPluginService : Service() {
     private val lifecycle = PluginLifecycleMachine()
-    private val binder by lazy { AsterWearTakPluginBinder(lifecycle) }
+    private val binder by lazy { AsterWearTakPluginBinder(lifecycle, applicationContext) }
 
     override fun onCreate() {
         super.onCreate()
@@ -25,12 +25,18 @@ class AsterWearTakPluginService : Service() {
         }
         lifecycle.dispatch(PluginLifecycleEvent.BIND_ATTACHED)
         AsterPluginRuntime.updateLifecycle(lifecycle.snapshot())
+        binder.attachHost()
         return binder
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        binder.detachHost()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        binder.detachHost()
         lifecycle.dispatch(PluginLifecycleEvent.RESET)
-        AsterPluginRuntime.detachHost()
         AsterPluginRuntime.updateLifecycle(lifecycle.snapshot())
         super.onDestroy()
     }
