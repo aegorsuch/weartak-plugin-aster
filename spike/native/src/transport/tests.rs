@@ -111,11 +111,23 @@ fn persistent_two_node_publish_replay_ack_and_restart() {
     assert_eq!(identity_a, pilot_identity(&state_a, &bundle_a).unwrap());
     let mut a = PilotPeer::start(state_a, &bundle_a, address_a, peer_a).unwrap();
     assert_eq!(event_id, a.publish("synthetic-one", first.to_vec()).unwrap());
-    let mut second = vec![0; MAX_ENVELOPE];
+    let mut second = vec![255; MAX_ENVELOPE];
     second[..4].copy_from_slice(b"WAT1");
     let maximum_id = format!("{}ab", "\u{20ac}".repeat(42));
     assert_eq!(128, maximum_id.len());
-    let second_id = a.publish(&maximum_id, second.to_vec()).unwrap();
+    // Retain the full intent/receipt to exercise checkpoint reading on restart.
+    let second_id = {
+        let events = a.running.as_ref().unwrap().selected_events();
+        let outcome = a.runtime.block_on(a.journal.publish(
+            &mut numbered::Backend::Live(&events),
+            numbered::Intent {
+                predecessor: None, topic: "jni-evaluation".into(), scope: "weartak/spike".into(),
+                priority: Priority::Priority as u8, logical_key: logical_key(&maximum_id),
+                payload: second.clone(), tombstone: false, ttl_ms: None,
+            },
+        )).unwrap();
+        EventId::from_bytes(*outcome.result.receipt.semantic_id.as_bytes()).to_string()
+    };
     assert_ne!(event_id, second_id);
     assert_eq!(second_id, receive(&mut b, &second, mission_a, &maximum_id));
     b.acknowledge(&second_id).unwrap();
@@ -123,6 +135,10 @@ fn persistent_two_node_publish_replay_ack_and_restart() {
     let reply_id = b.publish("synthetic-reply", reply.to_vec()).unwrap();
     assert_eq!(reply_id, receive(&mut a, reply, mission_b, "synthetic-reply"));
     a.acknowledge(&reply_id).unwrap();
+    a.close().unwrap();
+    drop(a);
+    let mut a = PilotPeer::start(scratch.0.join("a"), &bundle_a, address_a, peer_a).unwrap();
+    assert_eq!(second_id, a.publish(&maximum_id, second).unwrap());
     a.close().unwrap();
     b.close().unwrap();
 }

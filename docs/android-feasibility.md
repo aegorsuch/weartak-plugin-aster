@@ -1393,3 +1393,29 @@ admission remains in memory: a crash between the side effect and commit may
 replay, and neither `ACCEPTED` nor `DUPLICATE` establishes durable delivery.
 No live provisioning, new release, physical networking or watch writes were
 performed for these additions. README remains unchanged.
+
+### First real Android pilot execution: publication storage bound
+
+Canonical pipeline 1855735 at
+`a3786137b18615ba69f9229268e44a089f6c59c7` passed all required checks,
+including 31 JVM cases and native tests/three-ABI builds. Its hash-verified
+debug APKs ran only on a fresh session-owned API 36 x86_64 emulator with
+distinct public synthetic nodes and loopback endpoints. This was real JNI
+execution between two Android processes, but fake in-process host callbacks.
+
+The full typed UTF-8 envelope failed publication with `native journal exceeds
+bound`; the next operation correctly refused the poisoned journal until
+close/recovery. The peer timed out, so Android inbox/acknowledgment/restart
+qualification was not reached. The diagnostic/resident ownership conflict
+was rejected as expected. No operational success or actual-host qualification
+is established, and the failed emulator state was preserved.
+
+The pinned upstream publication journal serializes byte arrays as JSON decimal
+numbers. Its 16 KiB checkpoint guard cannot hold every otherwise-valid
+4,096-byte intent plus metadata/receipt. This is data-dependent, not an
+Android-only backend difference: the earlier Linux maximum-frame test used
+zero bytes with much smaller JSON encoding. The new isolated patch raises
+only the checkpoint serialization guard to 20 KiB, leaving intent and pilot
+payload limits unchanged. Native regression now uses worst-case JSON byte
+values and reopens the sender journal. Canonical and fresh Android validation
+of this fix remain pending; the production route remains disabled.

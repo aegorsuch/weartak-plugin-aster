@@ -1,4 +1,4 @@
-# Evaluation-only Android control-directory adapter
+# Evaluation-only Aster source adapters
 
 Original Aster revision:
 `d8b8e4141fc6b1accc6f183e6ad65d03bc3b0679`.
@@ -39,6 +39,20 @@ git apply <repository>\third_party\aster\android-control-directory.patch
 ```
 
 Run these inside the separate checkout, never the pristine Cargo cache or core.
+CI also applies `publication-journal-json-bound.patch` to the same pinned
+checkout. It raises only the JSON checkpoint read/write guard from 16 KiB to
+20 KiB; the 4,096-byte intent payload and 64-byte logical-key guards are
+unchanged. JSON encodes each byte as up to three decimal digits plus a comma:
+the payload alone can occupy 16 KiB, before journal metadata and receipts.
+The extra 4 KiB covers the pilot's fixed client/topic/scope/key and bounded
+nonce, receipt and integer fields. Existing checkpoints remain readable;
+older unpatched readers cannot open a newly written checkpoint over 16 KiB.
+This is a storage-serialization allowance, not a larger transport budget.
+Apply it after the control-directory patch with the same check/apply commands.
+The native checksum manifest records both exact patch hashes. A regression
+publishes a full 4,096-byte opaque envelope containing worst-case JSON byte
+values, exchanges/acknowledges it, and reopens its journal after sender restart.
+
 Combine the approved redb override with an explicit Git-source Cargo patch:
 
 ```toml

@@ -22,8 +22,10 @@ git -C "$WORK/aster" remote add origin https://github.com/defenseunicorns/aster.
 git -C "$WORK/aster" fetch -q --depth 1 origin "$ASTER_REV"
 git -C "$WORK/aster" checkout -q --detach FETCH_HEAD
 test "$(git -C "$WORK/aster" rev-parse HEAD)" = "$ASTER_REV"
-git -C "$WORK/aster" apply --check "$ROOT/third_party/aster/android-control-directory.patch"
-git -C "$WORK/aster" apply "$ROOT/third_party/aster/android-control-directory.patch"
+for PATCH in android-control-directory.patch publication-journal-json-bound.patch; do
+    git -C "$WORK/aster" apply --check "$ROOT/third_party/aster/$PATCH"
+    git -C "$WORK/aster" apply "$ROOT/third_party/aster/$PATCH"
+done
 
 curl --fail --silent --show-error --location --retry 3 \
     https://static.crates.io/crates/redb/redb-4.4.0.crate -o "$WORK/redb.crate"
