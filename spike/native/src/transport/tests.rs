@@ -17,7 +17,11 @@ impl Scratch {
     }
 
     fn fixture(&self, name: &str, number: u64) -> PathBuf {
-        let mut provisioner = ReferenceProvisioner::from_seed([0xb7; 32]).unwrap();
+        self.fixture_with_seed(name, number, 0xb7)
+    }
+
+    fn fixture_with_seed(&self, name: &str, number: u64, seed: u8) -> PathBuf {
+        let mut provisioner = ReferenceProvisioner::from_seed([seed; 32]).unwrap();
         let access = ProvisioningAccess::member(
             Scope::new("weartak/spike").unwrap(), vec![1],
             vec![Topic::new("jni-evaluation").unwrap()],
@@ -131,5 +135,23 @@ fn duplicate_mission_identity_rejected_before_state_creation() {
     ).parse().unwrap();
     let state = scratch.0.join("must-not-exist");
     assert!(PilotPeer::start(state.clone(), &bundle, "127.0.0.1:0".parse().unwrap(), peer).is_err());
+    assert!(!state.exists());
+}
+
+#[test]
+fn nonpilot_authority_rejected_before_creating_state() {
+    let scratch = Scratch::new();
+    let bundle = scratch.fixture_with_seed("other-test-authority.bundle", 204, 0xb8);
+    let other_bundle = scratch.fixture_with_seed("other-test-peer.bundle", 205, 0xb8);
+    let mission = UnprotectedReferenceMission::load(&other_bundle).unwrap().identity();
+    let carrier = NodeIdentity::load_or_create(scratch.0.join("other-carrier")).unwrap().id();
+    let peer: MissionExpectedPeer = format!(
+        "{carrier}@127.0.0.1:12345={}", aster_node::format_node_id(mission),
+    ).parse().unwrap();
+    let state = scratch.0.join("must-not-exist");
+    let error = PilotPeer::start(
+        state.clone(), &bundle, "127.0.0.1:0".parse().unwrap(), peer,
+    ).err().expect("nonpilot authority must fail");
+    assert!(error.to_string().contains("public synthetic mission authority"));
     assert!(!state.exists());
 }

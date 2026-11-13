@@ -1231,14 +1231,25 @@ message ID with identical retained bytes reuses its Event; conflicting bytes
 are rejected. Journal results are read back before local publication-result
 acknowledgment. Neither local commit nor this consumer acknowledgment proves
 remote host or recipient delivery.
+Startup now also requires the known public deterministic fixture authority
+(reference generator seed `0xb7`); another authority is rejected before state
+creation or networking. This prevents accidentally treating an unprotected
+nonpilot mission bundle as supported operational provisioning. An independent
+synthetic-authority negative test covers rejection without changing the source
+bundle or creating node state; this added guard still needs a fresh native CI
+run after the successful job recorded below.
 
 Native CI now runs loopback two-peer tests before Android cross-builds.
 The tests target authenticated publisher/logical-key/payload preservation,
 both directions, the exact 4,096-byte pilot envelope budget, malformed publication
 bounds, unacknowledged receiver restart, durable consumer acknowledgment and
 publisher restart/idempotence. These are native Linux synthetic tests, not
-Android JNI, actual WearTAK or two-watch qualification. Validation is pending;
-the implementation must not be presented as a qualified working host route.
+Android JNI, actual WearTAK or two-watch qualification. Canonical native job
+7901629 in pipeline 1855594 passed both tests and rebuilt ARMv7/ARM64 at
+`7c33cef57030161c02ce4f849d1f7e7a0ba75348`. The full pipeline's host checks
+were blocked before tests by repeated Artifactory token-service HTTP 504
+responses, not by an observed credential rejection. This implementation must
+not be presented as a qualified working host route.
 
 The upstream application-owned example journal imposes a 4,096-byte intent
 and 64-byte logical-key policy. The pilot preserves that policy rather than
@@ -1279,6 +1290,26 @@ gate. No service registers or advertises this unfinished pilot transport.
 The first canonical Linux execution passed all 12 cases with no skips,
 including the four inbox/ingress cases; subsequent budget changes require a
 fresh canonical pass.
+
+`AsterPilotHostSession` adds a separately testable outbound Binder callback
+adapter. Its caller must first verify the host initialization UID, package
+and signing identity, start the native pilot and own a serialized worker.
+No application service calls this adapter yet. It registers outbound-only
+capabilities at the negotiated byte ceiling, checks actual callback caller
+UID/session and configured TAK identities, encodes before admission, snapshots
+payload bytes and defers publication to the worker. Oversize or identity
+rejection does not reserve the message ID. Closing revokes queued work; work
+already begun may commit an immutable Event and is not retractable.
+
+Successful local publication reports only `CHANNEL_SUBMITTED`, never channel
+or recipient delivery. Device/recipient receipts are not negotiated.
+Cancellation is explicitly unsupported; native failure or uncertain completion
+reports failure without promising the Event cannot arrive later. Admission
+expiration releases local pending capacity but does not retract committed
+Events. Four fake-host/publisher cases cover UTF-8 byte boundaries, rejected-ID
+retry, byte snapshots, caller/session/close fences, deadlines, failure semantics
+and both CoT/chat framing. These are JVM contract tests, not actual host
+registration, JNI execution or a service lifecycle/provisioning implementation.
 
 The core ingress owner reports a separate host-only reserve/commit repair on
 WEARTAK-299, with its tests awaiting the exact pinned SDK. This is not a

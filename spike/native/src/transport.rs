@@ -9,6 +9,8 @@ use std::sync::Mutex;
 const CONTEXT: &[u8] = b"weartak.aster.transport.pilot.v1";
 const KEY_PREFIX: &[u8] = b"weartak-transport/";
 const MAX_ENVELOPE: usize = 4096;
+const SYNTHETIC_AUTHORITY: &str =
+    "2bf02c26ed6731a1cfcd7725a05005bd82cbb8ccd325bf3c355888a7c01dc82f";
 static PEER: Mutex<Option<PilotPeer>> = Mutex::new(None);
 
 struct Inbound {
@@ -30,6 +32,9 @@ struct PilotPeer {
 impl PilotPeer {
     fn start(state: PathBuf, bundle: &Path, bind: SocketAddr, peer: MissionExpectedPeer) -> Result<Self, ProbeError> {
         let mission = UnprotectedReferenceMission::load(bundle)?;
+        if aster_node::format_node_id(mission.mission_authority_id()) != SYNTHETIC_AUTHORITY {
+            return Err("pilot requires the public synthetic mission authority".into());
+        }
         if mission.identity() == peer.mission {
             return Err("synthetic peers must have distinct mission identities".into());
         }
