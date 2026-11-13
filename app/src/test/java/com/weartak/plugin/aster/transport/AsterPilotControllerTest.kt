@@ -27,6 +27,7 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -142,6 +143,51 @@ class AsterPilotControllerTest {
         }
     }
 
+    @Test
+    fun scheduledLifecycleStopsNativeAfterBindingLossWithoutManualTick() {
+        Harness().use { h ->
+            h.worker { h.controller.startScheduled() }
+            h.binding.close()
+            assertTrue(h.node.stopped.await(5, TimeUnit.SECONDS))
+            h.worker {
+                assertFalse(h.node.running)
+                assertEquals(1, h.events.count { it == "native-stop" })
+                assertEquals(1, h.events.count { it == "host-unregister" })
+            }
+        }
+    }
+
+    @Test
+    fun scheduledLifecycleStopsFailedPublisherWithoutManualTick() {
+        Harness().use { h ->
+            h.worker { h.controller.startScheduled() }
+            h.node.failPublish = true
+            assertEquals(TransportResultCode.ACCEPTED, h.host.callback!!.sendMessage(request()).code)
+            assertTrue(h.node.stopped.await(5, TimeUnit.SECONDS))
+            h.worker {
+                assertFalse(h.node.running)
+                assertEquals(listOf(TransportDeliveryStage.FAILED), h.host.deliveries.map { it.stage })
+                assertEquals(1, h.events.count { it == "host-unregister" })
+            }
+        }
+    }
+
+    @Test
+    fun rejectedTimerStartupUnregistersAndStopsAlreadyStartedNativePeer() {
+        val h = Harness()
+        try {
+            h.host.onRegister = { h.executor.shutdown() }
+            h.worker {
+                assertThrows(RejectedExecutionException::class.java) { h.controller.startScheduled() }
+                assertFalse(h.node.running)
+                assertEquals(listOf("native-start", "host-register", "host-unregister", "native-stop"), h.events)
+            }
+        } finally {
+            h.binding.close()
+            h.executor.shutdownNow()
+        }
+    }
+
     private fun request(id: String = "one") = TransportSendRequestParcel(
         sessionId = "session",
         channelId = "aster",
@@ -161,7 +207,7 @@ class AsterPilotControllerTest {
         val events = mutableListOf<String>()
         val node = Node(events)
         val host = Host(events, node)
-        val executor = Executors.newSingleThreadExecutor()
+        val executor = Executors.newSingleThreadScheduledExecutor()
         val binding: AsterTransportHostBinding
         val controller: AsterPilotController
         var now = 1000L
@@ -203,6 +249,7 @@ class AsterPilotControllerTest {
         var running = false
         var failStop = false
         var failPublish = false
+        val stopped = CountDownLatch(1)
         override fun start() {
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
             events.add("native-start")
@@ -221,6 +268,7 @@ class AsterPilotControllerTest {
             events.add("native-stop")
             if (failStop) throw IllegalStateException("Synthetic shutdown failure")
             running = false
+            stopped.countDown()
         }
     }
 

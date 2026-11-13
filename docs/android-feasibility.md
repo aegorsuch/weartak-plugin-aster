@@ -1355,7 +1355,12 @@ work reject the inactive binding immediately. Native shutdown is attempted
 even if unregister fails, and multiple cleanup failures remain visible.
 Local submission is still the only successful receipt. Expiry releases
 admissions, not immutable Events. The owner must schedule ticks on its same
-serialized worker; this helper does not start a timer or background service.
+serialized worker when using manual `start`. Explicit `startScheduled` uses
+that same single scheduled worker for one-second fixed-delay ticks. Closure
+cancels the timer without interrupting native work; binding/session loss or
+publication failure triggers worker-side shutdown, and tick/cleanup failures
+are logged rather than disappearing into the scheduler. No background service
+or production route is activated.
 
 An unsuccessful or unconfirmed native publication now retires its local
 session before reporting failure to the host. Queued sends cannot publish
@@ -1366,11 +1371,21 @@ state/message ID; failure still does not prove that an Event was not committed.
 
 JVM cases cover store ownership/stale handles, uncertain lifecycle transitions,
 registration/publication failure, queued-send fencing, expiry and cleanup failure
-ordering with fake native/host implementations. This is not Android JNI,
+ordering and automatic scheduled shutdown with fake native/host implementations. This is not Android JNI,
 background/battery or actual-host qualification. The service does not construct
 or activate this controller yet; explicit synthetic provisioning and qualified
 route activation remain required. No physical networking or watch writes were
 performed.
+
+The emulator-only exchange probe also starts the scheduled lifecycle and
+revokes its fake host session after native restart/inbox replay. It waits for
+actual JNI ownership shutdown without manually ticking or closing the peer,
+and checks that retained inbox copies remain. This still does not qualify
+actual WearTAK ingestion or production background/battery behavior.
+The local API36/x86_64 pass used explicitly local app code with unchanged
+canonical native/peer artifacts from pipeline1856594. Scheduled JNI shutdown
+and retained-copy checks passed; this mixed build is not a canonical signed
+qualification artifact or a new cross-UID host-authentication result.
 
 For the next Android qualification pass, canonical CI also cross-builds
 x86_64 JNI separately under `build/emulator-jni`; ARM release libraries remain

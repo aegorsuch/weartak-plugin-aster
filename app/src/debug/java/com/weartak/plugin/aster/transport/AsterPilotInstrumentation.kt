@@ -24,6 +24,7 @@ import java.nio.file.Files
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.time.Instant
 import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -55,6 +56,7 @@ class AsterPilotInstrumentation : Instrumentation() {
                 }
                 "exchange" -> {
                     exchange(root)
+                    result.putBoolean("scheduled_lifecycle", true)
                     result.putString("result", "ANDROID_JNI_SYNTHETIC_CONTROLLER_FAKE_HOST_OK")
                 }
                 else -> error("Unknown pilot instrumentation stage.")
@@ -130,12 +132,12 @@ class AsterPilotInstrumentation : Instrumentation() {
             },
         )))
         AsterPluginRuntime.initialize(context)
-        val executor = Executors.newSingleThreadExecutor()
+        val executor = Executors.newSingleThreadScheduledExecutor()
         fun <T> worker(action: () -> T): T = executor.submit(Callable { action() }).get(90, TimeUnit.SECONDS)
         var node = AsterPluginRuntime.pilotNode(context, bind, peer)
         var controller = AsterPilotController(binding, node, executor, LOCAL_UID, PEER_UID)
         try {
-            worker { controller.start() }
+            worker { controller.startScheduled() }
             check(!File(root, "plugin-event-id").exists()) { "Disposable diagnostic receipt already exists." }
             AsterPluginRuntime.invokeAction(AsterPluginRuntime.ACTION_PUBLISH_EVENT)
             val diagnosticDeadline = SystemClock.elapsedRealtime() + 10000
@@ -185,10 +187,17 @@ class AsterPilotInstrumentation : Instrumentation() {
                 controller.close()
             }
             val oldNode = node
-            node = AsterPluginRuntime.pilotNode(context, bind, peer)
+            val replacement = AsterPluginRuntime.pilotNode(context, bind, peer)
+            val stopped = CountDownLatch(1)
+            node = object : AsterPilotNode by replacement {
+                override fun stop() {
+                    replacement.stop()
+                    stopped.countDown()
+                }
+            }
             controller = AsterPilotController(binding, node, executor, LOCAL_UID, PEER_UID)
             worker {
-                controller.start()
+                controller.startScheduled()
                 try {
                     oldNode.publish("stale-handle", AsterPilotProtocol.encode(chat))
                     error("Stale native owner published through replacement.")
@@ -199,7 +208,11 @@ class AsterPilotInstrumentation : Instrumentation() {
                 val reopened = AsterPilotIngress(node, inbox, expectedPublisher, LOCAL_UID, PEER_UID)
                 check(reopened.admitRetained(host, host.sessionId) == 2) { "Retained inbox did not replay after restart." }
                 check(inbox.entries().size == 2 && host.received == 4) { "Host admission discarded durable copies." }
-                controller.close()
+            }
+            requireNotNull(host.callback).onSessionClosed(host.sessionId, TransportResultCode.INACTIVE_SESSION)
+            check(stopped.await(10, TimeUnit.SECONDS)) { "Scheduled host-session revocation did not stop native ownership." }
+            worker {
+                check(inbox.entries().size == 2) { "Scheduled shutdown discarded retained inbox data." }
             }
         } finally {
             controller.revoke()

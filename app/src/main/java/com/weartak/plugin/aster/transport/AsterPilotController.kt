@@ -2,7 +2,12 @@ package com.weartak.plugin.aster.transport
 
 import android.os.Binder
 import android.os.Looper
+import android.util.Log
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /** Worker-owned synthetic outbound lifecycle. No service activates it without provisioning. */
 internal class AsterPilotController(
@@ -21,6 +26,19 @@ internal class AsterPilotController(
     private var started = false
     private var closed = false
     private var ownerThread: Thread? = null
+    private var scheduledTicks: ScheduledFuture<*>? = null
+
+    fun startScheduled(): String {
+        check(worker is ScheduledExecutorService) { "Scheduled pilot requires its serialized scheduled worker." }
+        val id = start()
+        try {
+            scheduledTicks = worker.scheduleWithFixedDelay(::scheduledTick, 1, 1, TimeUnit.SECONDS)
+            return id
+        } catch (failure: RejectedExecutionException) {
+            cleanupAfterFailure(failure)
+            throw failure
+        }
+    }
 
     fun start(): String {
         requireWorker()
@@ -75,6 +93,7 @@ internal class AsterPilotController(
     fun close() {
         requireWorker()
         revoke()
+        scheduledTicks?.cancel(false)
         if (closed) return
         closed = true
         var failure: Exception? = null
@@ -98,6 +117,22 @@ internal class AsterPilotController(
     }
 
     private fun bindingActive(): Boolean = !revoked && binding.isActive
+
+    private fun scheduledTick() {
+        try {
+            tick()
+        } catch (failure: Exception) {
+            revoke()
+            cleanupAfterFailure(failure)
+            Log.e("AsterPilotController", "Scheduled pilot lifecycle failed; admission revoked.", failure)
+            throw failure
+        } catch (failure: LinkageError) {
+            revoke()
+            cleanupAfterFailure(failure)
+            Log.e("AsterPilotController", "Scheduled pilot runtime failed; admission revoked.", failure)
+            throw failure
+        }
+    }
 
     private fun cleanupAfterFailure(failure: Throwable) {
         try {
