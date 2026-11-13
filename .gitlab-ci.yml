@@ -175,7 +175,7 @@ signed-emulator-qualification:
       artifacts: false
   before_script:
     - apt-get update -qq
-    - apt-get install -y --no-install-recommends python3
+    - apt-get install -y --no-install-recommends python3 git
     - python3 ci/package_qualification.py --check-scope
     - !reference [.android, before_script]
     - export WEARTAK_RELEASE_KEYSTORE_FILE="$CI_PROJECT_DIR/app/weartak.keystore"
