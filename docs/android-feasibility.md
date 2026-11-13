@@ -1357,8 +1357,15 @@ Local submission is still the only successful receipt. Expiry releases
 admissions, not immutable Events. The owner must schedule ticks on its same
 serialized worker; this helper does not start a timer or background service.
 
+An unsuccessful or unconfirmed native publication now retires its local
+session before reporting failure to the host. Queued sends cannot publish
+through a potentially poisoned journal, even if failure reporting or host
+unregister fails. The next owner tick attempts native shutdown. Recovery
+requires a fresh lifecycle/registration and the original retained Event
+state/message ID; failure still does not prove that an Event was not committed.
+
 JVM cases cover store ownership/stale handles, uncertain lifecycle transitions,
-registration failure/revocation, queued-send fencing, expiry and cleanup failure
+registration/publication failure, queued-send fencing, expiry and cleanup failure
 ordering with fake native/host implementations. This is not Android JNI,
 background/battery or actual-host qualification. The service does not construct
 or activate this controller yet; explicit synthetic provisioning and qualified

@@ -1,6 +1,7 @@
 package com.weartak.plugin.aster.transport
 
 import android.os.Looper
+import android.os.RemoteException
 import com.weartak.plugin.sdk.transport.TransportDeliveryStage
 import com.weartak.plugin.sdk.transport.TransportPayloadKind
 import com.weartak.plugin.sdk.transport.TransportResultCode
@@ -165,6 +166,48 @@ class AsterPilotHostSessionTest {
         assertTrue(host.deliveries.isEmpty())
     }
 
+    @Test
+    fun publicationFailureRevokesQueuedAdmissionsAndRequiresFreshRegistration() {
+        for (failure in listOf(IllegalStateException("Synthetic journal failure"), UnsatisfiedLinkError("Synthetic JNI failure"))) {
+            val host = Host()
+            val queue = Queue()
+            var calls = 0
+            val session = session(host, queue) { _, _ -> calls++; throw failure }
+            host.onReport = {
+                assertEquals(
+                    TransportResultCode.INACTIVE_SESSION,
+                    session.callback.sendMessage(request("during-report")).code,
+                )
+            }
+            worker { session.register() }
+            assertEquals(TransportResultCode.ACCEPTED, session.callback.sendMessage(request("failed")).code)
+            assertEquals(TransportResultCode.ACCEPTED, session.callback.sendMessage(request("queued")).code)
+            worker { queue.runAll() }
+            assertEquals(1, calls)
+            assertFalse(session.isActive)
+            assertEquals(TransportResultCode.INACTIVE_SESSION, session.callback.sendMessage(request("retry")).code)
+            assertEquals(listOf(TransportDeliveryStage.FAILED), host.deliveries.map { it.stage })
+            assertTrue(host.deliveries.single().detail!!.contains("may still arrive"))
+            worker { session.close() }
+            assertEquals(1, host.unregistrations)
+        }
+    }
+
+    @Test
+    fun unreachableHostCannotLeaveFailedPublicationLocallyActive() {
+        val host = Host().apply { failReport = true; failUnregister = true }
+        val queue = Queue()
+        val session = session(host, queue) { _, _ -> throw IllegalStateException("Synthetic journal failure") }
+        worker { session.register() }
+        assertEquals(TransportResultCode.ACCEPTED, session.callback.sendMessage(request("failed")).code)
+        worker { queue.runAll() }
+        assertFalse(session.isActive)
+        assertEquals(TransportResultCode.INACTIVE_SESSION, session.callback.sendMessage(request("later")).code)
+        assertEquals(listOf(TransportDeliveryStage.FAILED), host.deliveries.map { it.stage })
+        worker { session.close() }
+        assertEquals(1, host.unregistrations)
+    }
+
     private fun session(host: Host, queue: Queue, publish: (String, ByteArray) -> String) =
         AsterPilotHostSession(host, 42, "local", "peer", queue, publish, { 42 }, { 1000 })
 
@@ -206,6 +249,9 @@ class AsterPilotHostSessionTest {
         var capabilities: TransportCapabilitiesParcel? = null
         val deliveries = mutableListOf<TransportDeliveryParcel>()
         var unregistrations = 0
+        var failReport = false
+        var failUnregister = false
+        var onReport: () -> Unit = {}
         override fun getHostCapabilities() = TransportCapabilitiesParcel(
             outboundPayloadKinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
             inboundPayloadKinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
@@ -221,6 +267,7 @@ class AsterPilotHostSessionTest {
         }
         override fun unregisterTransport(sessionId: String?): TransportResultParcel {
             unregistrations++
+            if (failUnregister) throw RemoteException("Synthetic unregister failure")
             return TransportResultParcel(TransportResultCode.ACCEPTED)
         }
         override fun receiveMessage(sessionId: String?, channelId: String?, message: TransportMessageParcel?) =
@@ -228,6 +275,8 @@ class AsterPilotHostSessionTest {
         override fun reportDelivery(sessionId: String?, delivery: TransportDeliveryParcel?): TransportResultParcel {
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
             deliveries.add(requireNotNull(delivery))
+            onReport()
+            if (failReport) throw RemoteException("Synthetic report failure")
             return TransportResultParcel(TransportResultCode.ACCEPTED)
         }
     }

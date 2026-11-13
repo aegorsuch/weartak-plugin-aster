@@ -202,15 +202,35 @@ internal class AsterPilotHostSession(
             val eventId = publish(request.message.messageId, envelope)
             check(Regex("[0-9a-f]{64}").matches(eventId)) { "Native pilot returned an invalid Event ID." }
         } catch (failure: Exception) {
-            Log.e(TAG, "Synthetic native publication failed.", failure)
-            report(current, request, TransportDeliveryStage.FAILED, "PUBLISH_FAILED")
+            failPublication(current, request, "PUBLISH_FAILED", failure)
             return
         } catch (failure: LinkageError) {
-            Log.e(TAG, "Synthetic native runtime is unavailable.", failure)
-            report(current, request, TransportDeliveryStage.FAILED, "RUNTIME_UNAVAILABLE")
+            failPublication(current, request, "RUNTIME_UNAVAILABLE", failure)
             return
         }
         report(current, request, TransportDeliveryStage.CHANNEL_SUBMITTED, null)
+    }
+
+    private fun failPublication(
+        current: TransportSession,
+        request: TransportSendRequestParcel,
+        failureCode: String,
+        failure: Throwable,
+    ) {
+        try {
+            report(current, request, TransportDeliveryStage.FAILED, failureCode, retire = true)
+        } catch (reportFailure: Exception) {
+            failure.addSuppressed(reportFailure)
+        } finally {
+            try {
+                close()
+            } catch (cleanup: Exception) {
+                failure.addSuppressed(cleanup)
+            } catch (cleanup: LinkageError) {
+                failure.addSuppressed(cleanup)
+            }
+            Log.e(TAG, "Pilot publication failed; local admission revoked. Preserve Event state for recovery.", failure)
+        }
     }
 
     private fun report(
@@ -218,10 +238,8 @@ internal class AsterPilotHostSession(
         request: TransportSendRequestParcel,
         stage: Int,
         failureCode: String?,
+        retire: Boolean = false,
     ) {
-        synchronized(lock) {
-            if (closed || !bindingActive() || session !== current) return
-        }
         val update = TransportDeliveryParcel(
             messageId = request.message.messageId,
             channelId = request.channelId,
@@ -234,7 +252,15 @@ internal class AsterPilotHostSession(
                 "Publication failed or unconfirmed; a committed Event may still arrive."
             },
         )
-        val admitted = current.delivery(current.sessionId, update, verifiedHostUid)
+        val admitted = synchronized(lock) {
+            if (closed || !bindingActive() || session !== current) return
+            val result = current.delivery(current.sessionId, update, verifiedHostUid)
+            if (retire) {
+                closed = true
+                current.close()
+            }
+            result
+        }
         if (admitted.code != TransportResultCode.ACCEPTED) {
             Log.w(TAG, "Pilot delivery state rejected (code=${admitted.code}); no receipt claimed.")
             return

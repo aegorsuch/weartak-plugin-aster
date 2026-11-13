@@ -123,6 +123,25 @@ class AsterPilotControllerTest {
         }
     }
 
+    @Test
+    fun failedPublicationRevokesRouteAndOwnerTickStopsNative() {
+        Harness().use { h ->
+            h.worker { h.controller.start() }
+            h.node.failPublish = true
+            assertEquals(TransportResultCode.ACCEPTED, h.host.callback!!.sendMessage(request()).code)
+            h.worker {
+                assertEquals(TransportResultCode.INACTIVE_SESSION, h.host.callback!!.sendMessage(request("later")).code)
+                assertThrows(IllegalStateException::class.java) { h.controller.tick() }
+            }
+            assertFalse(h.node.running)
+            assertEquals(
+                listOf("native-start", "host-register", "native-publish", "host-report", "host-unregister", "native-stop"),
+                h.events,
+            )
+            assertEquals(listOf(TransportDeliveryStage.FAILED), h.host.deliveries.map { it.stage })
+        }
+    }
+
     private fun request(id: String = "one") = TransportSendRequestParcel(
         sessionId = "session",
         channelId = "aster",
@@ -183,6 +202,7 @@ class AsterPilotControllerTest {
     private class Node(private val events: MutableList<String>) : AsterPilotNode {
         var running = false
         var failStop = false
+        var failPublish = false
         override fun start() {
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
             events.add("native-start")
@@ -191,6 +211,7 @@ class AsterPilotControllerTest {
         override fun publish(messageId: String, envelope: ByteArray): String {
             events.add("native-publish")
             check(running)
+            if (failPublish) throw IllegalStateException("Synthetic publication failure")
             return "a".repeat(64)
         }
         override fun poll(): Array<ByteArray>? = throw AssertionError("No inbox was configured")
