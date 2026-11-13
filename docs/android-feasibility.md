@@ -1166,3 +1166,57 @@ blocked on a protected provisioning/provider design, distinct durable
 per-watch identities, a native peer lifecycle/host transport adapter, real
 host trust/discovery tests, and background/resource/battery/recovery
 qualification. Signed evaluation packaging does not remove those gates.
+
+## Transport message framing (2026-11-12, not yet a running transport)
+
+The transport extension inspected in the actual host is an additive source
+overlay, not part of SDK main by itself. The plugin and test host now use the
+same canonical CI-built combined SDK as that host. Exact source, overlay,
+artifact-job and binary pins are in
+`third_party/weartak-plugin-sdk/PROVENANCE.md`. The base plugin API remains 1;
+implementing the appended V3 initializer satisfies the newer Binder class
+without advertising PCM or changing the existing lifecycle.
+
+`AsterMessageCodec` encodes the real `TransportMessageParcel`, preserving
+chat text or CoT XML bytes plus message ID, sender UID, recipient UID,
+callsign, workspace, external ID and optional sent timestamp. This is a
+versioned big-endian `WAT1` frame, not serialized Android Parcel data.
+It writes one byte for payload kind, six length-prefixed UTF-8 metadata
+fields (signed 32-bit length, `-1` for nullable absence), a timestamp presence
+byte and optional signed 64-bit timestamp, then a 32-bit payload length and
+payload. Required metadata cannot be absent. Chat requires recipient UID and
+sender callsign because the actual host needs both to reconstruct CoT.
+
+The codec preserves the SDK's 49,152-byte payload and 128-byte metadata
+limits. Its maximum frame is 49,962 bytes; sizes are checked before allocation.
+Malformed UTF-8, lossy metadata strings, unsupported versions/kinds, invalid
+timestamps, truncation and trailing bytes are rejected, not truncated.
+Session/channel identifiers and admission deadlines are deliberately not
+reinterpreted as portable sender identities, Event TTLs or delivery receipts.
+Those policies still belong to the native/host adapter.
+
+Four JVM cases exercise round trips, exact payload bounds, malformed frames
+and host-ingress chat requirements. This code does not yet register a host
+route, commit an arbitrary payload to native Aster, start a persistent peer,
+or authenticate a sender. No new APK or watch qualification follows from it.
+
+The native Rust API does expose protected bootstrap through
+`NodeConfig::from_protected_bytes` and `NodeConfig::open_secret_ref`; absence
+of a C ABI entry point does not mean the Rust seam is missing. However, the
+pinned `aster-provisioning-age` provider's
+[ADR 0018](https://github.com/defenseunicorns/aster/blob/d8b8e4141fc6b1accc6f183e6ad65d03bc3b0679/docs/decisions/0018-age-provisioning-provider.md)
+explicitly prohibits that experimental provider as a production default.
+Neither bootstrap nor artifact encryption establishes Android key custody,
+independent per-watch identities, import/recovery policy or software-erasure
+semantics. No experimental provider was silently selected.
+
+Reliable host ingress also needs an explicit retry contract. In the pinned
+host, `PluginTransportHostV1Impl.receiveMessage` calls
+`TransportSession.admitInbound` before CoT normalization and ingestion.
+Admission reserves the message ID immediately. A subsequent ingestion failure
+can therefore return `UNAVAILABLE`, while a retry of the same ID returns
+`DUPLICATE` without establishing successful prior ingestion. The plugin must
+not translate that duplicate into a delivery receipt or native Event
+acknowledgment. Transactional/in-flight-versus-committed deduplication or an
+explicit durable ingestion receipt is a host-side dependency; this plugin
+change does not alter the host or invent that guarantee.

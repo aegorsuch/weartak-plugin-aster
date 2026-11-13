@@ -9,7 +9,9 @@ redb portability adaptations retain upstream Apache-2.0 OR MIT licensing.
 See third_party/redb/ for both licenses and patch provenance.
 
 Bundled WearTAK SDK AAR source/provenance and hashes are recorded in
-docs/android-feasibility.md. Native dependency license metadata and supplied
+third_party/weartak-plugin-sdk/PROVENANCE.md. The SDK retains GPL-3.0-or-later
+with its additional section 7 permission preserved in that directory.
+Native dependency license metadata and supplied
 notices are collected from the resolved CI dependency graph into APK legal assets.
 
 The full-color Doug launcher mascot is a Defense Unicorns brand asset:

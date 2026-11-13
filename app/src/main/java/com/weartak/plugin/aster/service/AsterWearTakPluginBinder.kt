@@ -31,6 +31,7 @@ import com.weartak.plugin.sdk.validation.ContractValidationResult
 import com.weartak.plugin.sdk.validation.MainUiSchemaContractValidator
 import com.weartak.plugin.sdk.validation.PluginMetadataValidator
 import com.weartak.plugin.sdk.v2.aidl.IWearTakPluginHostControlV2
+import com.weartak.plugin.sdk.v3.aidl.IWearTakPluginHostControlV3
 
 class AsterWearTakPluginBinder(
     private val lifecycle: PluginLifecycleMachine,
@@ -72,6 +73,15 @@ class AsterWearTakPluginBinder(
         pluginControlV2: IWearTakPluginHostControlV2?,
     ) {
         initializeHost("initializePluginV2", init)
+    }
+
+    override fun initializePluginV3(
+        init: PluginInitParcel?,
+        pluginControl: IWearTakPluginControl?,
+        pluginControlV2: IWearTakPluginHostControlV2?,
+        pluginControlV3: IWearTakPluginHostControlV3?,
+    ) {
+        initializeHost("initializePluginV3", init)
     }
 
     private fun initializeHost(operation: String, init: PluginInitParcel?) {
