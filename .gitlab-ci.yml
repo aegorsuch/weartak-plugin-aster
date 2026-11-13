@@ -106,6 +106,8 @@ native-evaluation:
     expire_in: 7 days
     paths:
       - build/jni/
+      - build/emulator-jni/
+      - build/synthetic-fixtures/
       - build/native-notices/
       - build/native-inputs.sha256
 
@@ -120,12 +122,19 @@ validate-plugin:
   script:
     - sha256sum --check build/native-inputs.sha256
     - bash gradlew --no-daemon --console=plain :app:assembleDebug :app:lintDebug :app:lintRelease :integration-test-host:assembleDebug :integration-test-host:lintDebug :spike:runtime:lintDebug "-PasterJniLibsDir=$CI_PROJECT_DIR/build/jni"
+    - bash gradlew --no-daemon --console=plain :app:assembleDebug :spike:runtime:assembleDebug "-PasterJniLibsDir=$CI_PROJECT_DIR/build/emulator-jni"
+    - mkdir -p build/emulator-apks
+    - cp app/build/outputs/apk/debug/app-debug.apk "build/emulator-apks/WearTAK-Plugin-Aster-0.1.0-evaluation-p${CI_PIPELINE_IID}.apk"
+    - cp spike/runtime/build/outputs/apk/debug/runtime-debug.apk build/emulator-apks/aster-pilot-peer.apk
+    - sha256sum build/emulator-apks/*.apk > build/emulator-apks.sha256
   artifacts:
     when: always
     expire_in: 7 days
     paths:
       - app/build/reports/lint-results-*
       - integration-test-host/build/reports/lint-results-*
+      - build/emulator-apks/
+      - build/emulator-apks.sha256
 
 main-evaluation-release:
   extends: [.android, .artifactory]

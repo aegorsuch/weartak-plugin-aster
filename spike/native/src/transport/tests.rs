@@ -67,6 +67,8 @@ fn persistent_two_node_publish_replay_ack_and_restart() {
     let mission_a = UnprotectedReferenceMission::load(&bundle_a).unwrap().identity();
     let mission_b = UnprotectedReferenceMission::load(&bundle_b).unwrap().identity();
     assert_ne!(mission_a, mission_b);
+    let identity_a = format!("{carrier_a}={}", aster_node::format_node_id(mission_a));
+    assert_eq!(identity_a, pilot_identity(&state_a, &bundle_a).unwrap());
     let reservation_a = UdpSocket::bind("127.0.0.1:0").unwrap();
     let reservation_b = UdpSocket::bind("127.0.0.1:0").unwrap();
     let address_a = reservation_a.local_addr().unwrap();
@@ -107,6 +109,7 @@ fn persistent_two_node_publish_replay_ack_and_restart() {
     a.close().unwrap();
     drop(a);
     let mut a = PilotPeer::start(state_a, &bundle_a, address_a, peer_a).unwrap();
+    assert_eq!(identity_a, pilot_identity(&scratch.0.join("a"), &bundle_a).unwrap());
     assert_eq!(event_id, a.publish("synthetic-one", first.to_vec()).unwrap());
     let mut second = vec![0; MAX_ENVELOPE];
     second[..4].copy_from_slice(b"WAT1");
@@ -149,6 +152,8 @@ fn nonpilot_authority_rejected_before_creating_state() {
         "{carrier}@127.0.0.1:12345={}", aster_node::format_node_id(mission),
     ).parse().unwrap();
     let state = scratch.0.join("must-not-exist");
+    assert!(pilot_identity(&state, &bundle).is_err());
+    assert!(!state.exists());
     let error = PilotPeer::start(
         state.clone(), &bundle, "127.0.0.1:0".parse().unwrap(), peer,
     ).err().expect("nonpilot authority must fail");

@@ -13,6 +13,10 @@ object AsterProbe {
     @JvmStatic
     external fun configureControlDirectory(directory: String): String
 
+    /** Public synthetic carrier/mission IDs from the exact state used by startPilot. */
+    @JvmStatic
+    external fun describePilot(state: String, referenceBundle: String): String
+
     @JvmStatic
     external fun startPilot(state: String, referenceBundle: String, bind: String, peer: String): String
 

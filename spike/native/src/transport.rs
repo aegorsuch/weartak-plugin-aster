@@ -13,6 +13,20 @@ const SYNTHETIC_AUTHORITY: &str =
     "2bf02c26ed6731a1cfcd7725a05005bd82cbb8ccd325bf3c355888a7c01dc82f";
 static PEER: Mutex<Option<PilotPeer>> = Mutex::new(None);
 
+fn pilot_mission(bundle: &Path) -> Result<UnprotectedReferenceMission, ProbeError> {
+    let mission = UnprotectedReferenceMission::load(bundle)?;
+    if aster_node::format_node_id(mission.mission_authority_id()) != SYNTHETIC_AUTHORITY {
+        return Err("pilot requires the public synthetic mission authority".into());
+    }
+    Ok(mission)
+}
+
+fn pilot_identity(state: &Path, bundle: &Path) -> Result<String, ProbeError> {
+    let mission = pilot_mission(bundle)?;
+    let carrier = NodeIdentity::load_or_create(state)?.id();
+    Ok(format!("{carrier}={}", aster_node::format_node_id(mission.identity())))
+}
+
 struct Inbound {
     id: String,
     publisher: String,
@@ -31,10 +45,7 @@ struct PilotPeer {
 
 impl PilotPeer {
     fn start(state: PathBuf, bundle: &Path, bind: SocketAddr, peer: MissionExpectedPeer) -> Result<Self, ProbeError> {
-        let mission = UnprotectedReferenceMission::load(bundle)?;
-        if aster_node::format_node_id(mission.mission_authority_id()) != SYNTHETIC_AUTHORITY {
-            return Err("pilot requires the public synthetic mission authority".into());
-        }
+        let mission = pilot_mission(bundle)?;
         if mission.identity() == peer.mission {
             return Err("synthetic peers must have distinct mission identities".into());
         }
@@ -223,6 +234,19 @@ async fn commit(
 fn with_peer<T>(operation: impl FnOnce(&mut PilotPeer) -> Result<T, ProbeError>) -> Result<T, ProbeError> {
     let mut peer = PEER.lock().map_err(|_| "pilot state is poisoned; restart required")?;
     operation(peer.as_mut().ok_or("synthetic pilot is not running")?)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_weartak_plugin_aster_spike_AsterProbe_describePilot(
+    mut env: JNIEnv, _class: JClass, state: JString, bundle: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<jstring, ProbeError> {
+        let state: String = env.get_string(&state)?.into();
+        let bundle: String = env.get_string(&bundle)?.into();
+        let identity = pilot_identity(Path::new(&state), Path::new(&bundle))?;
+        Ok(env.new_string(identity)?.into_raw())
+    }));
+    return_result(&mut env, result)
 }
 
 #[unsafe(no_mangle)]

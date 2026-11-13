@@ -7,7 +7,7 @@ WORK="$ROOT/build/native"
 ASTER_REV=d8b8e4141fc6b1accc6f183e6ad65d03bc3b0679
 test "$(uname -m)" = x86_64
 test ! -e "$WORK"
-mkdir -p "$WORK" "$ROOT/build/jni"
+mkdir -p "$WORK" "$ROOT/build/jni" "$ROOT/build/emulator-jni" "$ROOT/build/synthetic-fixtures"
 
 curl --fail --silent --show-error --location --retry 3 \
     https://dl.google.com/android/repository/android-ndk-r27d-linux.zip -o "$WORK/ndk.zip"
@@ -45,13 +45,16 @@ redb = { path = "$WORK/redb-4.4.0" }
 [patch.'https://github.com/defenseunicorns/aster']
 aster-node = { path = "$WORK/aster/crates/aster-node" }
 EOF
-rustup target add armv7-linux-androideabi aarch64-linux-android
+rustup target add armv7-linux-androideabi aarch64-linux-android x86_64-linux-android
 export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$TOOLS/armv7a-linux-androideabi30-clang"
 export CC_armv7_linux_androideabi="$CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER"
 export AR_armv7_linux_androideabi="$TOOLS/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLS/aarch64-linux-android30-clang"
 export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
 export AR_aarch64_linux_android="$TOOLS/llvm-ar"
+export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$TOOLS/x86_64-linux-android30-clang"
+export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+export AR_x86_64_linux_android="$TOOLS/llvm-ar"
 export CARGO_TARGET_DIR="$WORK/target"
 export CARGO_BUILD_JOBS=2
 cargo metadata --locked --no-deps --manifest-path "$ROOT/spike/native/Cargo.toml" \
@@ -60,9 +63,13 @@ cargo metadata --manifest-path "$WORK/probe/Cargo.toml" \
     --format-version 1 --config "$WORK/evaluation.toml" > "$WORK/metadata.json"
 cargo test --locked --manifest-path "$WORK/probe/Cargo.toml" --lib \
     --config "$WORK/evaluation.toml" transport::tests -- --test-threads=1
+for NODE in 201 202; do
+    cargo run --locked --manifest-path "$WORK/probe/Cargo.toml" --example reference_fixture \
+        --config "$WORK/evaluation.toml" -- "$ROOT/build/synthetic-fixtures/node-$NODE.bundle" "$NODE"
+done
 cargo build --locked --manifest-path "$WORK/probe/Cargo.toml" --lib --release \
     --features android-control-evaluation --target armv7-linux-androideabi \
-    --target aarch64-linux-android --config "$WORK/evaluation.toml"
+    --target aarch64-linux-android --target x86_64-linux-android --config "$WORK/evaluation.toml"
 for PAIR in armv7-linux-androideabi:armeabi-v7a aarch64-linux-android:arm64-v8a; do
     TARGET=${PAIR%%:*}
     ABI=${PAIR##*:}
@@ -70,11 +77,15 @@ for PAIR in armv7-linux-androideabi:armeabi-v7a aarch64-linux-android:arm64-v8a;
     cp "$WORK/target/$TARGET/release/libweartak_aster_spike.so" "$ROOT/build/jni/$ABI/"
     "$TOOLS/llvm-strip" --strip-unneeded "$ROOT/build/jni/$ABI/libweartak_aster_spike.so"
 done
+mkdir -p "$ROOT/build/emulator-jni/x86_64"
+cp "$WORK/target/x86_64-linux-android/release/libweartak_aster_spike.so" "$ROOT/build/emulator-jni/x86_64/"
+"$TOOLS/llvm-strip" --strip-unneeded "$ROOT/build/emulator-jni/x86_64/libweartak_aster_spike.so"
 python3 "$ROOT/ci/native_notices.py" "$WORK/metadata.json" "$ROOT/build/native-notices"
 cp "$WORK/probe/Cargo.lock" "$ROOT/build/native-notices/Cargo.lock"
 (
     cd "$ROOT"
     sha256sum third_party/aster/*.patch third_party/redb/*.patch \
-        app/libs/*.aar build/jni/*/*.so > build/native-inputs.sha256
+        app/libs/*.aar build/jni/*/*.so build/emulator-jni/*/*.so \
+        build/synthetic-fixtures/*.bundle > build/native-inputs.sha256
 )
 git -C "$ROOT" diff --exit-code -- spike/native/Cargo.lock

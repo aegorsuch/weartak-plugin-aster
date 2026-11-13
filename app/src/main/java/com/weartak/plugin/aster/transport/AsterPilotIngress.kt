@@ -2,7 +2,6 @@ package com.weartak.plugin.aster.transport
 
 import android.os.IBinder
 import android.os.Looper
-import com.weartak.plugin.aster.spike.AsterProbe
 import com.weartak.plugin.sdk.transport.TransportResultCode
 import com.weartak.plugin.sdk.transport.TransportValidator
 import com.weartak.plugin.sdk.transport.aidl.IPluginTransportHostV1
@@ -13,14 +12,10 @@ internal interface AsterPilotSource {
     fun acknowledge(eventId: String)
 }
 
-internal object NativeAsterPilotSource : AsterPilotSource {
-    override fun poll() = AsterProbe.pollPilot()
-
-    override fun acknowledge(eventId: String) {
-        check(AsterProbe.acknowledgePilot(eventId) == "PILOT_EVENT_ACKNOWLEDGED") {
-            "Native pilot did not acknowledge the retained Event."
-        }
-    }
+internal interface AsterPilotNode : AsterPilotSource {
+    fun start()
+    fun publish(messageId: String, envelope: ByteArray): String
+    fun stop()
 }
 
 /** Worker-only ingress. Callers must supply a separately authenticated host binding/session. */

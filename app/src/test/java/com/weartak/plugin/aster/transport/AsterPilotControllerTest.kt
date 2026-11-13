@@ -1,0 +1,244 @@
+package com.weartak.plugin.aster.transport
+
+import android.content.pm.PackageManager
+import android.content.pm.Signature
+import android.os.Bundle
+import android.os.Looper
+import android.os.RemoteException
+import com.weartak.plugin.sdk.model.PluginInitParcel
+import com.weartak.plugin.sdk.transport.TransportContract
+import com.weartak.plugin.sdk.transport.TransportDeliveryStage
+import com.weartak.plugin.sdk.transport.TransportPayloadKind
+import com.weartak.plugin.sdk.transport.TransportResultCode
+import com.weartak.plugin.sdk.transport.aidl.IPluginTransportCallbackV1
+import com.weartak.plugin.sdk.transport.aidl.IPluginTransportHostV1
+import com.weartak.plugin.sdk.transport.model.TransportCapabilitiesParcel
+import com.weartak.plugin.sdk.transport.model.TransportDeliveryParcel
+import com.weartak.plugin.sdk.transport.model.TransportMessageParcel
+import com.weartak.plugin.sdk.transport.model.TransportResultParcel
+import com.weartak.plugin.sdk.transport.model.TransportSendRequestParcel
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AsterPilotControllerTest {
+    @Test
+    fun nativeStartupPrecedesRegistrationAndPublicationOnlyReportsLocalSubmission() {
+        Harness().use { h ->
+            h.worker { h.controller.start() }
+            assertEquals(TransportResultCode.ACCEPTED, h.host.callback!!.sendMessage(request()).code)
+            h.worker { h.controller.tick() }
+            assertEquals(listOf("native-start", "host-register", "native-publish", "host-report"), h.events)
+            assertEquals(listOf(TransportDeliveryStage.CHANNEL_SUBMITTED), h.host.deliveries.map { it.stage })
+            assertThrows(IllegalStateException::class.java) { h.controller.tick() }
+            h.now = 2000
+            h.worker { h.controller.tick(); h.controller.close() }
+            assertEquals(1, h.host.deliveries.size)
+        }
+    }
+
+    @Test
+    fun revokeFencesQueuedWorkBeforeUnregisterAndNativeStopOnTheSameWorker() {
+        Harness().use { h ->
+            h.worker { assertEquals("session", h.controller.start()) }
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            h.executor.execute { entered.countDown(); check(release.await(10, TimeUnit.SECONDS)) }
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            try {
+                assertEquals(TransportResultCode.ACCEPTED, h.host.callback!!.sendMessage(request()).code)
+                h.controller.revoke()
+                assertEquals(TransportResultCode.INACTIVE_SESSION, h.host.callback!!.sendMessage(request("later")).code)
+                assertTrue(h.node.running)
+            } finally {
+                release.countDown()
+            }
+            h.worker { h.controller.close(); h.controller.close() }
+            assertEquals(listOf("native-start", "host-register", "host-unregister", "native-stop"), h.events)
+            assertFalse(h.node.running)
+            assertTrue(h.host.deliveries.isEmpty())
+        }
+    }
+
+    @Test
+    fun bindingOrHostSessionRevocationStopsNativeWithoutClaimingDelivery() {
+        for (closeBinding in listOf(true, false)) {
+            Harness().use { h ->
+                h.worker { h.controller.start() }
+                if (closeBinding) h.binding.close()
+                else h.host.callback!!.onSessionClosed("session", 1)
+                assertEquals(TransportResultCode.INACTIVE_SESSION, h.host.callback!!.sendMessage(request()).code)
+                h.worker {
+                    assertThrows(IllegalStateException::class.java) { h.controller.tick() }
+                }
+                assertFalse(h.node.running)
+                assertEquals(1, h.events.count { it == "native-stop" })
+                assertEquals(if (closeBinding) 1 else 0, h.events.count { it == "host-unregister" })
+            }
+        }
+    }
+
+    @Test
+    fun registrationFailureOrRevocationDuringStartupAlwaysStopsStartedPeer() {
+        for (revokeDuringRegister in listOf(true, false)) {
+            Harness().use { h ->
+                h.host.onRegister = {
+                    if (revokeDuringRegister) h.controller.revoke()
+                    else throw RemoteException("Synthetic registration failure")
+                }
+                h.worker {
+                    if (revokeDuringRegister) {
+                        assertThrows(IllegalStateException::class.java) { h.controller.start() }
+                    } else {
+                        assertThrows(RemoteException::class.java) { h.controller.start() }
+                    }
+                }
+                assertFalse(h.node.running)
+                assertEquals(1, h.events.count { it == "native-stop" })
+            }
+        }
+    }
+
+    @Test
+    fun unregisterFailureStillStopsNativeAndDoesNotHideShutdownFailure() {
+        Harness().use { h ->
+            h.worker { h.controller.start() }
+            h.host.failUnregister = true
+            h.node.failStop = true
+            h.worker {
+                val failure = assertThrows(RemoteException::class.java) { h.controller.close() }
+                assertEquals("Synthetic shutdown failure", failure.suppressed.single().message)
+            }
+            assertEquals(listOf("native-start", "host-register", "host-unregister", "native-stop"), h.events)
+        }
+    }
+
+    private fun request(id: String = "one") = TransportSendRequestParcel(
+        sessionId = "session",
+        channelId = "aster",
+        message = TransportMessageParcel(
+            messageId = id,
+            payloadKind = TransportPayloadKind.CHAT_UTF8,
+            payload = "synthetic-only".toByteArray(),
+            senderUid = "local",
+            recipientUid = "peer",
+            senderCallsign = "Synthetic Local",
+        ),
+        deadlineEpochMillis = 2000,
+    )
+
+    @Suppress("DEPRECATION")
+    private class Harness : AutoCloseable {
+        val events = mutableListOf<String>()
+        val node = Node(events)
+        val host = Host(events, node)
+        val executor = Executors.newSingleThreadExecutor()
+        val binding: AsterTransportHostBinding
+        val controller: AsterPilotController
+        var now = 1000L
+
+        init {
+            val context = RuntimeEnvironment.getApplication()
+            val uid = 12042
+            val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            info.applicationInfo!!.uid = uid
+            info.signatures = arrayOf(Signature("abcd"))
+            shadowOf(context.packageManager).installPackage(info)
+            binding = AsterTransportHostBinding.discover(context, PluginInitParcel(
+                hostPackageName = context.packageName,
+                hostUid = uid,
+                pluginIdExpected = context.packageName,
+                hostExtras = Bundle().apply {
+                    putInt(TransportContract.EXTRA_VERSION, TransportContract.VERSION)
+                    putBinder(TransportContract.EXTRA_CONTROL, host)
+                },
+            ), uid)!!
+            controller = AsterPilotController(binding, node, executor, "local", "peer", { uid }, { now })
+        }
+
+        fun worker(action: () -> Unit) {
+            executor.submit(Callable { action() }).get(20, TimeUnit.SECONDS)
+        }
+
+        override fun close() {
+            try {
+                worker { controller.close() }
+            } finally {
+                binding.close()
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    private class Node(private val events: MutableList<String>) : AsterPilotNode {
+        var running = false
+        var failStop = false
+        override fun start() {
+            assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
+            events.add("native-start")
+            running = true
+        }
+        override fun publish(messageId: String, envelope: ByteArray): String {
+            events.add("native-publish")
+            check(running)
+            return "a".repeat(64)
+        }
+        override fun poll(): Array<ByteArray>? = throw AssertionError("No inbox was configured")
+        override fun acknowledge(eventId: String) = throw AssertionError("No inbox was configured")
+        override fun stop() {
+            assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
+            events.add("native-stop")
+            if (failStop) throw IllegalStateException("Synthetic shutdown failure")
+            running = false
+        }
+    }
+
+    private class Host(private val events: MutableList<String>, private val node: Node) : IPluginTransportHostV1.Stub() {
+        var callback: IPluginTransportCallbackV1? = null
+        var onRegister: () -> Unit = {}
+        var failUnregister = false
+        val deliveries = mutableListOf<TransportDeliveryParcel>()
+        override fun getHostCapabilities(): TransportCapabilitiesParcel {
+            check(node.running)
+            return TransportCapabilitiesParcel(
+                outboundPayloadKinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
+                runtimeAvailable = true,
+            )
+        }
+        override fun registerTransport(
+            capabilities: TransportCapabilitiesParcel?,
+            callback: IPluginTransportCallbackV1?,
+        ): TransportResultParcel {
+            assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
+            assertTrue(capabilities!!.inboundPayloadKinds.isEmpty())
+            events.add("host-register")
+            this.callback = callback
+            onRegister()
+            return TransportResultParcel(TransportResultCode.ACCEPTED, "session")
+        }
+        override fun unregisterTransport(sessionId: String?): TransportResultParcel {
+            assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
+            events.add("host-unregister")
+            if (failUnregister) throw RemoteException("Synthetic unregister failure")
+            return TransportResultParcel(TransportResultCode.ACCEPTED)
+        }
+        override fun receiveMessage(sessionId: String?, channelId: String?, message: TransportMessageParcel?) =
+            throw AssertionError("Inbound host qualification remains gated")
+        override fun reportDelivery(sessionId: String?, delivery: TransportDeliveryParcel?): TransportResultParcel {
+            assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
+            events.add("host-report")
+            deliveries.add(requireNotNull(delivery))
+            return TransportResultParcel(TransportResultCode.ACCEPTED)
+        }
+    }
+}

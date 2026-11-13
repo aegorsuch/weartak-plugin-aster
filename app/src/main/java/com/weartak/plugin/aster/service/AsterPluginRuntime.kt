@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.system.Os
 import android.util.Log
 import com.weartak.plugin.aster.spike.AsterProbe
+import com.weartak.plugin.aster.transport.AsterNativeOwnership
+import com.weartak.plugin.aster.transport.AsterPilotNode
 import com.weartak.plugin.sdk.aidl.IWearTakHostCallback
 import com.weartak.plugin.sdk.binder.PluginHostNotifier
 import com.weartak.plugin.sdk.model.PluginErrorCodes
@@ -38,6 +40,7 @@ object AsterPluginRuntime {
     private var lastEventId: String? = null
     private var actionPending = false
     private var nativeInitialized = false
+    private val nativeOwnership = AsterNativeOwnership()
 
     fun initialize(context: Context) {
         val application = context.applicationContext
@@ -170,7 +173,10 @@ object AsterPluginRuntime {
         lastMessage = message
     }
 
-    private fun publishOrVerify(context: Context): String {
+    private fun publishOrVerify(context: Context): String =
+        nativeOwnership.diagnostic { publishOrVerifyExclusive(context) }
+
+    private fun publishOrVerifyExclusive(context: Context): String {
         val root = File(context.filesDir, "aster-evaluation")
         val bundle = File(root, "reference.bundle")
         check(bundle.isFile) {
@@ -212,6 +218,52 @@ object AsterPluginRuntime {
             StandardCopyOption.REPLACE_EXISTING,
         )
         return eventId
+    }
+
+    internal fun pilotNode(context: Context, bind: String, peer: String): AsterPilotNode {
+        val application = context.applicationContext
+        synchronized(stateLock) {
+            check(appContext?.filesDir?.canonicalPath == application.filesDir.canonicalPath) {
+                "Pilot requires the initialized app-private mission store."
+            }
+        }
+        val root = File(application.filesDir, "aster-evaluation")
+        val bundle = File(root, "reference.bundle")
+        val state = File(root, "plugin-state")
+        val owner = Any()
+        return object : AsterPilotNode {
+            override fun start() = nativeOwnership.startPilot(owner) {
+                check(root.isDirectory && !Files.isSymbolicLink(root.toPath())) {
+                    "Synthetic pilot root must be an existing private directory."
+                }
+                check(bundle.isFile && !Files.isSymbolicLink(bundle.toPath())) {
+                    "App-private synthetic reference.bundle missing or unsafe."
+                }
+                check(!Files.isSymbolicLink(state.toPath())) { "Pilot state must not be a symlink." }
+                initializeNative(application)
+                check(AsterProbe.startPilot(state.path, bundle.path, bind, peer) == "SYNTHETIC_PILOT_RUNNING") {
+                    "Native pilot startup is unconfirmed; restart the app before retrying."
+                }
+            }
+
+            override fun publish(messageId: String, envelope: ByteArray): String =
+                nativeOwnership.pilot(owner) { AsterProbe.publishPilot(messageId, envelope) }
+
+            override fun poll(): Array<ByteArray>? =
+                nativeOwnership.pilot(owner) { AsterProbe.pollPilot() }
+
+            override fun acknowledge(eventId: String) = nativeOwnership.pilot(owner) {
+                check(AsterProbe.acknowledgePilot(eventId) == "PILOT_EVENT_ACKNOWLEDGED") {
+                    "Native pilot did not acknowledge the retained Event."
+                }
+            }
+
+            override fun stop() = nativeOwnership.stopPilot(owner) {
+                check(AsterProbe.stopPilot() == "PILOT_STOPPED") {
+                    "Native pilot shutdown is unconfirmed; restart the app before retrying."
+                }
+            }
+        }
     }
 
     private fun initializeNative(context: Context) {

@@ -19,6 +19,7 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.Callable
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -146,6 +147,24 @@ class AsterPilotHostSessionTest {
         worker { session.close() }
     }
 
+    @Test
+    fun rejectedWorkerRevokesAdmissionButStillUnregistersDuringOwnerCleanup() {
+        val host = Host()
+        val session = AsterPilotHostSession(
+            host, 42, "local", "peer",
+            Executor { throw RejectedExecutionException("Synthetic worker stopped") },
+            publish = { _, _ -> throw AssertionError("Rejected work must not publish") },
+            callingUid = { 42 }, clock = { 1000 },
+        )
+        worker { session.register() }
+        assertEquals(TransportResultCode.UNAVAILABLE, session.callback.sendMessage(request("rejected")).code)
+        assertFalse(session.isActive)
+        assertEquals(TransportResultCode.INACTIVE_SESSION, session.callback.sendMessage(request("later")).code)
+        worker { session.close(); session.close() }
+        assertEquals(1, host.unregistrations)
+        assertTrue(host.deliveries.isEmpty())
+    }
+
     private fun session(host: Host, queue: Queue, publish: (String, ByteArray) -> String) =
         AsterPilotHostSession(host, 42, "local", "peer", queue, publish, { 42 }, { 1000 })
 
@@ -186,6 +205,7 @@ class AsterPilotHostSessionTest {
     private class Host : IPluginTransportHostV1.Stub() {
         var capabilities: TransportCapabilitiesParcel? = null
         val deliveries = mutableListOf<TransportDeliveryParcel>()
+        var unregistrations = 0
         override fun getHostCapabilities() = TransportCapabilitiesParcel(
             outboundPayloadKinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
             inboundPayloadKinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
@@ -199,7 +219,10 @@ class AsterPilotHostSessionTest {
             this.capabilities = capabilities
             return TransportResultParcel(TransportResultCode.ACCEPTED, "session")
         }
-        override fun unregisterTransport(sessionId: String?) = TransportResultParcel(TransportResultCode.ACCEPTED)
+        override fun unregisterTransport(sessionId: String?): TransportResultParcel {
+            unregistrations++
+            return TransportResultParcel(TransportResultCode.ACCEPTED)
+        }
         override fun receiveMessage(sessionId: String?, channelId: String?, message: TransportMessageParcel?) =
             throw AssertionError("This adapter registers outbound only.")
         override fun reportDelivery(sessionId: String?, delivery: TransportDeliveryParcel?): TransportResultParcel {

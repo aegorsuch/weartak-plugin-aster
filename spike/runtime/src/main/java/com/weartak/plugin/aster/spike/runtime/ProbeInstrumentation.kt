@@ -127,6 +127,46 @@ class ProbeInstrumentation : Instrumentation() {
             }
             when (val stage = arguments.getString("stage")) {
                 "describe-peer" -> results.putString("peer", AsterProbe.describePeer(root.path))
+                "describe-pilot" -> results.putString("peer", AsterProbe.describePilot(state.path, bundle.path))
+                "pilot-exchange" -> {
+                    check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish")) {
+                        "Synthetic exchange requires a disposable emulator."
+                    }
+                    val bind = requireNotNull(arguments.getString("bind"))
+                    val peer = requireNotNull(arguments.getString("peer"))
+                    require(bind.startsWith("127.0.0.1:") && peer.contains("@127.0.0.1:"))
+                    check(AsterProbe.startPilot(state.path, bundle.path, bind, peer) == "SYNTHETIC_PILOT_RUNNING")
+                    try {
+                        val remaining = mutableSetOf("outbound-chat", "outbound-cot")
+                        val deadline = android.os.SystemClock.elapsedRealtime() + 90000
+                        while (remaining.isNotEmpty()) {
+                            val item = AsterProbe.pollPilot()
+                            if (item != null) {
+                                check(item.size == 4 && item[1].toString(Charsets.US_ASCII) == peer.substringAfterLast('='))
+                                val name = remaining.single { File(root, "$it.wat1").readBytes().contentEquals(item[3]) }
+                                val id = File(root, "$name.id").readText(Charsets.UTF_8)
+                                val key = "weartak-transport/".toByteArray() +
+                                    java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
+                                check(key.contentEquals(item[2]))
+                                check(AsterProbe.acknowledgePilot(item[0].toString(Charsets.US_ASCII)) == "PILOT_EVENT_ACKNOWLEDGED")
+                                remaining.remove(name)
+                            }
+                            check(android.os.SystemClock.elapsedRealtime() < deadline) { "Android synthetic publication timed out." }
+                            Thread.sleep(100)
+                        }
+                        for (name in listOf("inbound-chat", "inbound-cot")) {
+                            val event = AsterProbe.publishPilot(
+                                File(root, "$name.id").readText(Charsets.UTF_8),
+                                File(root, "$name.wat1").readBytes(),
+                            )
+                            check(Regex("[0-9a-f]{64}").matches(event))
+                        }
+                        Thread.sleep(20000)
+                        results.putString("result", "ANDROID_JNI_SYNTHETIC_PEER_EXCHANGE_OK")
+                    } finally {
+                        check(AsterProbe.stopPilot() == "PILOT_STOPPED")
+                    }
+                }
                 "independent-receiver", "independent-publisher" -> {
                     results.putString("result", AsterProbe.runIndependentPeer(
                         root.path, requireNotNull(arguments.getString("peer")),

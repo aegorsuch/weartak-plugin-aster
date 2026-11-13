@@ -31,10 +31,15 @@ internal class AsterPilotHostSession(
     private val publish: (String, ByteArray) -> String,
     private val callingUid: () -> Int = Binder::getCallingUid,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val bindingActive: () -> Boolean = { host.asBinder().isBinderAlive },
 ) {
     private val lock = Any()
     private var session: TransportSession? = null
     private var closed = false
+    private var unregistered = false
+
+    val isActive: Boolean
+        get() = synchronized(lock) { !closed && bindingActive() && session != null }
 
     val callback = object : IPluginTransportCallbackV1.Stub() {
         override fun sendMessage(request: TransportSendRequestParcel?): TransportResultParcel =
@@ -43,7 +48,7 @@ internal class AsterPilotHostSession(
                     TransportResultCode.UNAUTHORIZED, "Host caller UID mismatch.",
                 )
                 val current = session
-                if (closed || current == null) return@synchronized error(
+                if (closed || !bindingActive() || current == null) return@synchronized error(
                     TransportResultCode.INACTIVE_SESSION, "Pilot session is inactive.",
                 )
                 if (request == null) return@synchronized error(
@@ -81,7 +86,7 @@ internal class AsterPilotHostSession(
                 when {
                     callingUid() != verifiedHostUid ->
                         error(TransportResultCode.UNAUTHORIZED, "Host caller UID mismatch.")
-                    closed || session == null || session?.sessionId != sessionId ->
+                    closed || !bindingActive() || session == null || session?.sessionId != sessionId ->
                         error(TransportResultCode.INACTIVE_SESSION, "Pilot session is inactive.")
                     !TransportValidator.id(messageId) ->
                         error(TransportResultCode.INVALID_REQUEST, "Invalid transport message ID.")
@@ -97,6 +102,7 @@ internal class AsterPilotHostSession(
                 if (callingUid() != verifiedHostUid) throw SecurityException("Host caller UID mismatch.")
                 if (session != null && session?.sessionId != sessionId) return
                 closed = true
+                unregistered = true
                 session?.close()
             }
         }
@@ -111,7 +117,9 @@ internal class AsterPilotHostSession(
 
     fun register(): String {
         requireWorker()
-        synchronized(lock) { check(!closed && session == null) { "Pilot registration is not fresh." } }
+        synchronized(lock) {
+            check(!closed && bindingActive() && session == null) { "Pilot registration is not fresh or binding is inactive." }
+        }
         val supported = host.hostCapabilities
         check(supported != null && supported.runtimeAvailable &&
             TransportValidator.capabilities(supported, true).code == TransportResultCode.ACCEPTED
@@ -137,7 +145,7 @@ internal class AsterPilotHostSession(
         ) { "Host rejected synthetic pilot registration." }
         val id = requireNotNull(registration.sessionId)
         val activated = synchronized(lock) {
-            if (closed) false else {
+            if (closed || !bindingActive()) false else {
                 session = TransportSession(id, verifiedHostUid, capabilities, clock)
                 true
             }
@@ -152,13 +160,22 @@ internal class AsterPilotHostSession(
     fun close() {
         requireWorker()
         val id = synchronized(lock) {
-            if (closed) return
             closed = true
-            session?.also { it.close() }?.sessionId
+            session?.close()
+            if (unregistered) return
+            session?.sessionId?.also { unregistered = true }
         } ?: return
         val result = host.unregisterTransport(id)
         check(result != null && result.code in setOf(TransportResultCode.ACCEPTED, TransportResultCode.INACTIVE_SESSION)) {
             "Host did not close the synthetic transport registration."
+        }
+    }
+
+    /** Local fence only; the worker must still unregister and stop the native owner. */
+    fun revoke() {
+        synchronized(lock) {
+            closed = true
+            session?.close()
         }
     }
 
@@ -174,7 +191,7 @@ internal class AsterPilotHostSession(
     private fun submit(current: TransportSession, request: TransportSendRequestParcel, envelope: ByteArray) {
         requireWorker()
         synchronized(lock) {
-            if (closed || session !== current) return
+            if (closed || !bindingActive() || session !== current) return
         }
         if (clock() >= request.deadlineEpochMillis) {
             current.expire()
@@ -203,7 +220,7 @@ internal class AsterPilotHostSession(
         failureCode: String?,
     ) {
         synchronized(lock) {
-            if (closed || session !== current) return
+            if (closed || !bindingActive() || session !== current) return
         }
         val update = TransportDeliveryParcel(
             messageId = request.message.messageId,

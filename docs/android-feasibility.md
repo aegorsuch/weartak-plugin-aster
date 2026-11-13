@@ -1339,6 +1339,50 @@ service initialization/teardown; this is not cross-UID Android verification.
 Native ownership, explicit distinct-node provisioning and runtime route
 wiring still gate transport activation.
 
+`AsterNativeOwnership` now fences the existing diagnostic path and the
+resident pilot against opening the same app-private mission/counter store
+concurrently. Pilot handles carry an identity token; an old handle cannot
+publish through or stop its replacement. Startup/shutdown uncertainty blocks
+reopening state until an app restart, rather than assuming cleanup succeeded.
+The lazy native initializer and the exact existing `plugin-state` directory
+are shared; no mission identity or counter store is cloned.
+
+`AsterPilotController` provides the worker-owned outbound lifecycle helper:
+native startup precedes registration, and immediate local revocation fences
+queued sends before worker-side unregister/shutdown. A lost host binding or
+closed host session is detected at the next worker tick; callbacks and queued
+work reject the inactive binding immediately. Native shutdown is attempted
+even if unregister fails, and multiple cleanup failures remain visible.
+Local submission is still the only successful receipt. Expiry releases
+admissions, not immutable Events. The owner must schedule ticks on its same
+serialized worker; this helper does not start a timer or background service.
+
+JVM cases cover store ownership/stale handles, uncertain lifecycle transitions,
+registration failure/revocation, queued-send fencing, expiry and cleanup failure
+ordering with fake native/host implementations. This is not Android JNI,
+background/battery or actual-host qualification. The service does not construct
+or activate this controller yet; explicit synthetic provisioning and qualified
+route activation remain required. No physical networking or watch writes were
+performed.
+
+For the next Android qualification pass, canonical CI also cross-builds
+x86_64 JNI separately under `build/emulator-jni`; ARM release libraries remain
+under `build/jni`. It emits two deterministic public synthetic node bundles
+and debug-only emulator APKs, with hashes. These are not signed operational
+release/watch artifacts and are not published by the release workflow.
+`describePilot` describes public carrier/mission IDs from the exact selected
+pilot state directory; it rejects a nonpilot authority before creating state.
+The native peer tests check stable identity across restart.
+
+The app's debug-only `AsterPilotInstrumentation` and the peer probe's
+`pilot-exchange` stage refuse physical hardware and restrict exchange to
+emulator loopback. They target real JNI publication, typed CoT/chat envelopes,
+the exact UTF-8 byte limit, retained inbox/native acknowledgment/restart and
+diagnostic-vs-resident ownership. Host callbacks/ingestion remain fake and
+in-process; this cannot qualify actual WearTAK ingestion or cross-UID transport.
+The production service still does not activate a route. The new emulator
+build/execution requires fresh canonical validation before any success claim.
+
 The core ingress owner reports a separate host-only reserve/commit repair on
 WEARTAK-299, with its tests awaiting the exact pinned SDK. The coordinator
 reconfirmed no newer passed tests or canonical merged host revision. This is not a
