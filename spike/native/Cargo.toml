@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 [dependencies]
 aster-node = { git = "https://github.com/defenseunicorns/aster", rev = "d8b8e4141fc6b1accc6f183e6ad65d03bc3b0679" }
 jni = "=0.21.1"
+sha2 = "=0.11.1"
 tokio = { version = "=1.53.3", features = ["rt-multi-thread", "net", "time"] }
 
 [target.'cfg(target_os = "android")'.dependencies]

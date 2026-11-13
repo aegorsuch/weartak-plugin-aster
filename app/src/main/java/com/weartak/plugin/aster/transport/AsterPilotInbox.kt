@@ -56,9 +56,9 @@ internal class AsterPilotInbox(private val directory: Path) {
         require(IDENTITY.matches(eventId) && IDENTITY.matches(publisher)) {
             "Invalid source-authenticated pilot identity."
         }
-        val message = AsterMessageCodec.decode(envelope)
+        val message = AsterPilotProtocol.decode(envelope)
         require(
-            logicalKey.contentEquals(("weartak-transport/" + message.messageId).toByteArray(Charsets.UTF_8)),
+            logicalKey.contentEquals(AsterPilotProtocol.logicalKey(message.messageId)),
         ) { "Native logical key does not match the transport message ID." }
         val record = encode(eventId, publisher, envelope)
         val destination = directory.resolve("$eventId.event")
@@ -103,11 +103,11 @@ internal class AsterPilotInbox(private val directory: Path) {
             }
             check(file.fileName.toString() == "$eventId.event") { "Retained Event filename differs." }
             val size = input.readInt()
-            check(size in 1..AsterMessageCodec.MAX_ENVELOPE_BYTES && input.available() == size) {
+            check(size in 1..AsterPilotProtocol.MAX_ENVELOPE_BYTES && input.available() == size) {
                 "Invalid retained pilot envelope length."
             }
             val envelope = ByteArray(size).also(input::readFully)
-            AsterInboxEntry(eventId, publisher, AsterMessageCodec.decode(envelope))
+            AsterInboxEntry(eventId, publisher, AsterPilotProtocol.decode(envelope))
         }
     }
 
@@ -166,7 +166,7 @@ internal class AsterPilotInbox(private val directory: Path) {
         const val MAGIC = 0x57414931 // WAI1
         const val DIGEST_BYTES = 32
         const val MIN_RECORD_BYTES = 4 + 64 + 64 + 4 + 1 + DIGEST_BYTES
-        const val MAX_RECORD_BYTES = MIN_RECORD_BYTES - 1 + AsterMessageCodec.MAX_ENVELOPE_BYTES
+        const val MAX_RECORD_BYTES = MIN_RECORD_BYTES - 1 + AsterPilotProtocol.MAX_ENVELOPE_BYTES
         val IDENTITY = Regex("[0-9a-f]{64}")
         val EVENT_FILE = Regex("[0-9a-f]{64}\\.event")
     }

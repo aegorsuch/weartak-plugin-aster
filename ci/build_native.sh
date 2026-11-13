@@ -54,6 +54,8 @@ export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
 export AR_aarch64_linux_android="$TOOLS/llvm-ar"
 export CARGO_TARGET_DIR="$WORK/target"
 export CARGO_BUILD_JOBS=2
+cargo metadata --locked --no-deps --manifest-path "$ROOT/spike/native/Cargo.toml" \
+    --format-version 1 > "$WORK/portable-metadata.json"
 cargo metadata --manifest-path "$WORK/probe/Cargo.toml" \
     --format-version 1 --config "$WORK/evaluation.toml" > "$WORK/metadata.json"
 cargo test --locked --manifest-path "$WORK/probe/Cargo.toml" --lib \

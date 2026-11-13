@@ -51,7 +51,7 @@ internal class AsterPilotIngress(
         val eventId = item[0].toString(Charsets.US_ASCII)
         val publisher = item[1].toString(Charsets.US_ASCII)
         check(publisher == expectedPublisher) { "Unexpected source-authenticated pilot publisher." }
-        validateIdentity(AsterMessageCodec.decode(item[3]))
+        validateIdentity(AsterPilotProtocol.decode(item[3]))
         inbox.retain(eventId, publisher, item[2], item[3])
         // This releases only the native consumer copy, never the retained inbox or a host receipt.
         source.acknowledge(eventId)

@@ -88,6 +88,47 @@ class AsterMessageCodecTest {
         }
     }
 
+    @Test
+    fun pilotPreservesExactUtf8ByteBoundariesAndUsesStableBoundedKeys() {
+        val metadata = "\u20ac".repeat(42) + "ab"
+        val payload = ("\u20ac".repeat(1095) + "x").toByteArray(Charsets.UTF_8)
+        assertEquals(3286, payload.size)
+        val message = chat().copy(
+            messageId = metadata,
+            senderUid = metadata,
+            recipientUid = metadata,
+            senderCallsign = metadata,
+            workspaceId = metadata,
+            externalId = metadata,
+            payload = payload,
+        )
+        val encoded = AsterPilotProtocol.encode(message)
+        assertEquals(4096, encoded.size)
+        assertMessageEquals(message, AsterPilotProtocol.decode(encoded))
+        val digest = "f7178b0ec4cbf70e0ab9ba40a44ce4e62c8cabd5be2a48500dd658d0a74ffbff"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        assertArrayEquals(
+            "weartak-transport/".toByteArray(Charsets.UTF_8) + digest,
+            AsterPilotProtocol.logicalKey(metadata),
+        )
+    }
+
+    @Test
+    fun pilotRejectsOneExtraUtf8ByteEvenWhenGenericSdkFrameAcceptsIt() {
+        val oversized = chat().copy(payload = ("\u20ac".repeat(1095) + "xx").toByteArray(Charsets.UTF_8))
+        assertEquals(3287, oversized.payload.size)
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            AsterPilotProtocol.encode(oversized)
+        }
+        org.junit.Assert.assertTrue(error.message!!.contains("3286-byte synthetic pilot budget"))
+        assertThrows(IllegalArgumentException::class.java) {
+            AsterPilotProtocol.decode(AsterMessageCodec.encode(oversized))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AsterPilotProtocol.decode(ByteArray(4097))
+        }
+    }
+
     private fun chat() = TransportMessageParcel(
         messageId = "synthetic-message",
         payloadKind = TransportPayloadKind.CHAT_UTF8,

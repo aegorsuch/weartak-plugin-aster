@@ -1234,11 +1234,22 @@ remote host or recipient delivery.
 
 Native CI now runs loopback two-peer tests before Android cross-builds.
 The tests target authenticated publisher/logical-key/payload preservation,
-both directions, the exact 49,962-byte envelope budget, malformed publication
+both directions, the exact 4,096-byte pilot envelope budget, malformed publication
 bounds, unacknowledged receiver restart, durable consumer acknowledgment and
 publisher restart/idempotence. These are native Linux synthetic tests, not
 Android JNI, actual WearTAK or two-watch qualification. Validation is pending;
 the implementation must not be presented as a qualified working host route.
+
+The upstream application-owned example journal imposes a 4,096-byte intent
+and 64-byte logical-key policy. The pilot preserves that policy rather than
+patching it: its negotiated host payload ceiling is **3,286 bytes**, reserving
+810 bytes for the worst-case WAT1 metadata. The generic codec's 49,152-byte SDK
+payload support is not the pilot's advertised capacity. Oversized messages
+are rejected explicitly before admission/retention, never truncated.
+Logical keys contain the fixed prefix plus the SHA-256 digest of the complete
+UTF-8 message ID (50 bytes total); the complete original ID stays in WAT1.
+Exact-boundary and one-extra-byte tests include multibyte payloads and all
+six maximum-width metadata fields.
 
 `AsterPilotInbox` and `AsterPilotIngress` provide the next independently
 testable host-ingress pieces. A source Event is identity-bound and strictly
@@ -1265,6 +1276,9 @@ Their POSIX directory-fsync cases are skipped on Windows and require canonical
 Linux CI; they use an in-process fake host, not cross-UID Binder or real CoT
 ingestion. Android filesystem/JNI execution remains a separate qualification
 gate. No service registers or advertises this unfinished pilot transport.
+The first canonical Linux execution passed all 12 cases with no skips,
+including the four inbox/ingress cases; subsequent budget changes require a
+fresh canonical pass.
 
 The core ingress owner reports a separate host-only reserve/commit repair on
 WEARTAK-299, with its tests awaiting the exact pinned SDK. This is not a

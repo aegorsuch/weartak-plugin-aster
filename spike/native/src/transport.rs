@@ -3,11 +3,12 @@ use super::*;
 use aster_node::application::{EventId, EventSubscriptionId};
 use jni::objects::{JByteArray, JObject};
 use jni::sys::jobjectArray;
+use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 
 const CONTEXT: &[u8] = b"weartak.aster.transport.pilot.v1";
 const KEY_PREFIX: &[u8] = b"weartak-transport/";
-const MAX_ENVELOPE: usize = 49_962;
+const MAX_ENVELOPE: usize = 4096;
 static PEER: Mutex<Option<PilotPeer>> = Mutex::new(None);
 
 struct Inbound {
@@ -89,7 +90,7 @@ impl PilotPeer {
                 let intent = pending.clone();
                 commit(&mut self.journal, &events, intent).await?;
             }
-            let key = [KEY_PREFIX, message_id.as_bytes()].concat();
+            let key = logical_key(message_id);
             let mut marker = 0;
             loop {
                 let page = events.query(EventQuery {
@@ -169,6 +170,10 @@ impl PilotPeer {
         }
         Ok(())
     }
+}
+
+fn logical_key(message_id: &str) -> Vec<u8> {
+    [KEY_PREFIX, &Sha256::digest(message_id.as_bytes())[..]].concat()
 }
 
 impl Drop for PilotPeer {

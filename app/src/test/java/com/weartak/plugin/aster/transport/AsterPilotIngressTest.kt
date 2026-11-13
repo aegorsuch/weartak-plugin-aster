@@ -87,6 +87,13 @@ class AsterPilotIngressTest {
         val rejected = AsterPilotIngress(wrongIdentity, inbox, publisher, "local", "peer")
         worker { assertThrows(IllegalArgumentException::class.java) { rejected.retainNext() } }
         assertEquals(0, wrongIdentity.acknowledgments)
+        val oversized = Source(item(
+            eventId,
+            message("oversized").copy(payload = ByteArray(AsterPilotProtocol.MAX_HOST_PAYLOAD_BYTES + 1) { 65 }),
+        ))
+        val oversizedIngress = AsterPilotIngress(oversized, inbox, publisher, "local", "peer")
+        worker { assertThrows(IllegalArgumentException::class.java) { oversizedIngress.retainNext() } }
+        assertEquals(0, oversized.acknowledgments)
     }
 
     @Test
@@ -128,7 +135,7 @@ class AsterPilotIngressTest {
     )
 
     private fun key(message: TransportMessageParcel) =
-        ("weartak-transport/" + message.messageId).toByteArray()
+        AsterPilotProtocol.logicalKey(message.messageId)
 
     private fun item(id: String, message: TransportMessageParcel) = arrayOf(
         id.toByteArray(), publisher.toByteArray(), key(message), AsterMessageCodec.encode(message),

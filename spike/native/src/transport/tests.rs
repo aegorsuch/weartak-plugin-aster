@@ -39,7 +39,10 @@ fn receive(peer: &mut PilotPeer, expected: &[u8], publisher: [u8; 32], message_i
         if let Some(message) = peer.poll().unwrap() {
             assert_eq!(expected, message.payload);
             assert_eq!(aster_node::format_node_id(publisher), message.publisher);
-            assert_eq!([KEY_PREFIX, message_id.as_bytes()].concat(), message.logical_key);
+            assert_eq!(
+                [KEY_PREFIX, &Sha256::digest(message_id.as_bytes())[..]].concat(),
+                message.logical_key,
+            );
             return message.id;
         }
         assert!(Instant::now() < deadline, "synthetic peer transfer timed out");
@@ -103,9 +106,11 @@ fn persistent_two_node_publish_replay_ack_and_restart() {
     assert_eq!(event_id, a.publish("synthetic-one", first.to_vec()).unwrap());
     let mut second = vec![0; MAX_ENVELOPE];
     second[..4].copy_from_slice(b"WAT1");
-    let second_id = a.publish("synthetic-two", second.to_vec()).unwrap();
+    let maximum_id = format!("{}ab", "\u{20ac}".repeat(42));
+    assert_eq!(128, maximum_id.len());
+    let second_id = a.publish(&maximum_id, second.to_vec()).unwrap();
     assert_ne!(event_id, second_id);
-    assert_eq!(second_id, receive(&mut b, &second, mission_a, "synthetic-two"));
+    assert_eq!(second_id, receive(&mut b, &second, mission_a, &maximum_id));
     b.acknowledge(&second_id).unwrap();
     let reply = b"WAT1synthetic reverse-direction reply";
     let reply_id = b.publish("synthetic-reply", reply.to_vec()).unwrap();
