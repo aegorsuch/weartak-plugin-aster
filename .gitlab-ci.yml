@@ -126,6 +126,7 @@ validate-plugin:
     - mkdir -p build/emulator-apks
     - cp app/build/outputs/apk/debug/app-debug.apk "build/emulator-apks/WearTAK-Plugin-Aster-0.1.0-evaluation-p${CI_PIPELINE_IID}.apk"
     - cp spike/runtime/build/outputs/apk/debug/runtime-debug.apk build/emulator-apks/aster-pilot-peer.apk
+    - cp integration-test-host/build/outputs/apk/debug/integration-test-host-debug.apk build/emulator-apks/aster-sdk-host-probe.apk
     - sha256sum build/emulator-apks/*.apk > build/emulator-apks.sha256
   artifacts:
     when: always

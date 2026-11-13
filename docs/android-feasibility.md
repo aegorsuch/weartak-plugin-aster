@@ -1382,8 +1382,8 @@ emulator loopback. They target real JNI publication, typed CoT/chat envelopes,
 the exact UTF-8 byte limit, retained inbox/native acknowledgment/restart and
 diagnostic-vs-resident ownership. Host callbacks/ingestion remain fake and
 in-process; this cannot qualify actual WearTAK ingestion or cross-UID transport.
-The production service still does not activate a route. The new emulator
-build/execution requires fresh canonical validation before any success claim.
+The production service still does not activate a route. Source-specific
+canonical and emulator execution results follow below.
 
 The core ingress owner reports a separate host-only reserve/commit repair on
 WEARTAK-299, with its tests awaiting the exact pinned SDK. The coordinator
@@ -1417,5 +1417,70 @@ Android-only backend difference: the earlier Linux maximum-frame test used
 zero bytes with much smaller JSON encoding. The new isolated patch raises
 only the checkpoint serialization guard to 20 KiB, leaving intent and pilot
 payload limits unchanged. Native regression now uses worst-case JSON byte
-values and reopens the sender journal. Canonical and fresh Android validation
-of this fix remain pending; the production route remains disabled.
+values and reopens the sender journal.
+
+Modeling the exact upstream JSON state with the public failed chat fixture
+gives 16,267 bytes before publication and at least 16,429 bytes after adding
+the receipt, exceeding the old 16,384-byte guard. This is a serialization
+model, not an extracted database record. The Event can commit before receipt
+persistence fails: failure must not be interpreted as absence, cancellation
+or safe reuse of a different message ID. The retained original intent and
+numbered recovery are necessary. A conservative model including maximum
+pilot byte values, receipts, recovery nonce and u64 fields uses 17,507 bytes,
+below the new 20,480-byte guard.
+
+Fixed runtime source `ebe72079fe94269f024a1573b04d3c3c0ed3b0cf` passed
+canonical pipeline 1855771: native job 7902634 passed all three cases,
+including the unacknowledged worst-case checkpoint/restart regression, and
+built ARMv7, ARM64 and x86_64 JNI. Host job 7902632 passed 31 JVM cases with
+zero skips/failures; CI contract and Android validation jobs also passed.
+
+Hash-verified exact-source APKs from job 7902635 then passed real JNI exchange
+on a second fresh owned API 36 x86_64 emulator. Both instrumentation success
+markers were recorded. Typed CoT/chat traveled both directions between
+distinct synthetic nodes over loopback. The 3,287-byte callback was rejected
+before admission, then the same ID with 3,286 bytes succeeded; the maximum
+typed envelope was 4,096 bytes. Actual Android file/rename/directory force,
+retained inbox replay, native acknowledgment across resident restart and
+stale-handle rejection passed. Failed-source and passing-source emulator
+state were retained separately; both emulators were stopped.
+
+Host callbacks/ingestion were still fake and in-process. This does not
+qualify actual WearTAK/cross-UID Binder ingestion, application-process crash
+or power-loss recovery, production provisioning, background/battery behavior
+or either physical watch. A read-only canonical host check still found main
+at `00290203f9a6bb09870c53f2cdac0e110ed88125`; no merged ingress repair was
+established. Production route remains disabled; no merge, release or watch
+installation was performed.
+
+### Real cross-UID SDK authentication probe
+
+The existing SDK host instrumentation now offers an emulator-only
+`transport-authentication` stage. It binds the actual signature-protected
+plugin service from a different installed application UID and checks that
+the SDK interface is a remote Binder proxy. Valid transport initialization
+and replacement must succeed; forged caller UID, foreign package ownership,
+wrong plugin target, unsupported version and missing transport Binder must
+fail explicitly across IPC without changing the running lifecycle.
+
+The probe also checks initialize/start/stop/restart/shutdown and legacy
+initialization without the optional extension. SDK reinitialization returns
+the lifecycle to `READY`, so a new start is required before stop. The offered
+transport host fails if any capabilities, registration, delivery or ingress
+method is called: authentication must not activate this unfinished route.
+No native publication, mission provisioning or network exchange is performed
+by this authentication stage.
+
+Local debug APKs passed the real cross-UID stage on a separate fresh API 36
+x86_64 emulator. A corrected host-probe APK was installed as a same-certificate,
+data-preserving update after checking both public APK signer fingerprints.
+The plugin packaged hash-verified canonical JNI from job 7902634, but these
+local APKs are not canonical TAK.gov artifacts. Emulator was stopped and
+its synthetic state retained. CI now exports the SDK host-probe APK alongside
+the emulator app/peer, with checksums, so the exact-source canonical APK trio
+can repeat native exchange and real Binder authentication together. Canonical
+qualification of this new stage remains pending.
+
+This is a minimal SDK test host, not WearTAK core. It does not qualify core
+CoT/chat ingestion, an untrusted signer bypass, host-process death, production
+provisioning or either watch. The service still advertises no route.
