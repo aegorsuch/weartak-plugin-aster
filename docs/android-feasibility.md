@@ -1439,8 +1439,11 @@ scope. No qualification output is published, installed on watches or advertised
 as operational. These APKs retain debug-only synthetic probes; matching signing
 does not establish actual-core integration, durable delivery or watch readiness.
 Execution still requires a separately qualified signed ARM64 core host artifact
-on authorized disposable emulator hardware. This lane is not yet evidence that
-such artifacts have been built or actual-core qualification has passed.
+on authorized disposable emulator hardware. Pipeline 1858227 at source
+`37645477d5ce5513e6e7c253a953e5ff178bf06d` successfully produced and verified
+the three matching-certificate x86_64 emulator fixtures. Their private CI
+artifact expires after seven days; it was not published or installed. This
+does not qualify an ARM64 core build or actual-core transport.
 
 ### First real Android pilot execution: publication storage bound
 
