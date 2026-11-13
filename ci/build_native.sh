@@ -56,6 +56,8 @@ export CARGO_TARGET_DIR="$WORK/target"
 export CARGO_BUILD_JOBS=2
 cargo metadata --manifest-path "$WORK/probe/Cargo.toml" \
     --format-version 1 --config "$WORK/evaluation.toml" > "$WORK/metadata.json"
+cargo test --locked --manifest-path "$WORK/probe/Cargo.toml" --lib \
+    --config "$WORK/evaluation.toml" transport::tests -- --test-threads=1
 cargo build --locked --manifest-path "$WORK/probe/Cargo.toml" --lib --release \
     --features android-control-evaluation --target armv7-linux-androideabi \
     --target aarch64-linux-android --config "$WORK/evaluation.toml"
