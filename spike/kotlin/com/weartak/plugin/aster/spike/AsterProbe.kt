@@ -13,6 +13,26 @@ object AsterProbe {
     @JvmStatic
     external fun configureControlDirectory(directory: String): String
 
+    /** Public synthetic carrier/mission IDs from the exact state used by startPilot. */
+    @JvmStatic
+    external fun describePilot(state: String, referenceBundle: String): String
+
+    @JvmStatic
+    external fun startPilot(state: String, referenceBundle: String, bind: String, peer: String): String
+
+    @JvmStatic
+    external fun publishPilot(messageId: String, envelope: ByteArray): String
+
+    /** Event ID, authenticated publisher, signed logical key, and opaque message envelope. */
+    @JvmStatic
+    external fun pollPilot(): Array<ByteArray>?
+
+    @JvmStatic
+    external fun acknowledgePilot(eventId: String): String
+
+    @JvmStatic
+    external fun stopPilot(): String
+
     @JvmStatic
     external fun validateSecurity(root: String, mode: String): String
 

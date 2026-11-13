@@ -1,0 +1,30 @@
+diff --git a/crates/aster-node/src/publication_journal.rs b/crates/aster-node/src/publication_journal.rs
+--- a/crates/aster-node/src/publication_journal.rs
++++ b/crates/aster-node/src/publication_journal.rs
+@@ -24,6 +24,8 @@
+ type Failure = Box<dyn Error + Send + Sync>;
+ pub type Result<T> = std::result::Result<T, Failure>;
+ const CHECKPOINT: TableDefinition<&str, &[u8]> =
+     TableDefinition::new("native.example.publication.v1");
++// WearTAK evaluation change: budget four JSON bytes per payload byte plus metadata.
++const MAX_CHECKPOINT_BYTES: usize = 20 * 1024;
+ 
+ #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+@@ -328,7 +330,7 @@ impl Journal {
+         let read = database.begin_read()?;
+         let table = read.open_table(CHECKPOINT)?;
+         let raw = table.get("state")?.ok_or("journal metadata missing")?;
+-        if raw.value().len() > 16 * 1024 {
++        if raw.value().len() > MAX_CHECKPOINT_BYTES {
+             return Err("journal metadata exceeds bound".into());
+         }
+         let state: State = serde_json::from_slice(raw.value())?;
+@@ -382,7 +384,7 @@ impl Journal {
+     }
+     fn persist(&self) -> Result<()> {
+         let bytes = serde_json::to_vec(&self.state)?;
+-        if bytes.len() > 16 * 1024 {
++        if bytes.len() > MAX_CHECKPOINT_BYTES {
+             return Err("native journal exceeds bound".into());
+         }
+         let mut write = self.database.begin_write()?;

@@ -1,7 +1,11 @@
 package com.weartak.plugin.aster.service
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.Signature
+import android.os.Binder
 import android.os.Bundle
+import android.os.IBinder
 import com.weartak.plugin.aster.BuildConfig
 import com.weartak.plugin.sdk.WearTakPluginContract
 import com.weartak.plugin.sdk.aidl.IWearTakHostCallback
@@ -15,14 +19,17 @@ import com.weartak.plugin.sdk.model.PluginLifecycleState
 import com.weartak.plugin.sdk.model.PluginStatusParcel
 import com.weartak.plugin.sdk.model.SensorEventParcel
 import com.weartak.plugin.sdk.model.SharedBufferParcel
+import com.weartak.plugin.sdk.transport.TransportContract
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -43,6 +50,7 @@ class AsterHostLifecycleTest {
             assertEquals(PluginLifecycleState.BOUND, plugin.status.state)
             assertTerminalFailure(withFixture = false, expectedMessage = "reference.bundle missing")
             assertTerminalFailure(withFixture = true, expectedMessage = "native runtime is unavailable")
+            assertTransportLeases(service.get(), plugin)
         } finally {
             service.destroy()
         }
@@ -92,6 +100,57 @@ class AsterHostLifecycleTest {
         assertTrue(subtitle.isNotEmpty())
     }
 
+    @Suppress("DEPRECATION")
+    private fun assertTransportLeases(service: AsterWearTakPluginService, plugin: IWearTakPlugin) {
+        val context = RuntimeEnvironment.getApplication()
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+        info.signatures = arrayOf(Signature("abcd"))
+        shadowOf(context.packageManager).installPackage(info)
+        val intent = Intent(WearTakPluginContract.ACTION_PLUGIN_SERVICE)
+        fun init(lease: LeaseBinder, uid: Int = Binder.getCallingUid()) = PluginInitParcel(
+            hostPackageName = context.packageName,
+            hostUid = uid,
+            pluginIdExpected = context.packageName,
+            hostExtras = Bundle().apply {
+                putInt(TransportContract.EXTRA_VERSION, TransportContract.VERSION)
+                putBinder(TransportContract.EXTRA_CONTROL, lease)
+            },
+        )
+        val forged = LeaseBinder()
+        assertThrows(SecurityException::class.java) {
+            plugin.initializePluginV3(init(forged, Binder.getCallingUid() + 1), null, null, null)
+        }
+        assertEquals(PluginLifecycleState.BOUND, plugin.status.state)
+        assertEquals(0, forged.links)
+        val first = LeaseBinder()
+        plugin.initializePluginV3(init(first), null, null, null)
+        assertEquals(PluginLifecycleState.READY, plugin.status.state)
+        assertEquals(1, first.links)
+        val second = LeaseBinder()
+        plugin.initializePluginV3(init(second), null, null, null)
+        assertEquals(1, first.unlinks)
+        assertEquals(1, second.links)
+        service.onUnbind(intent)
+        assertEquals(1, second.unlinks)
+        val unbound = LeaseBinder()
+        assertThrows(IllegalStateException::class.java) {
+            plugin.initializePluginV3(init(unbound), null, null, null)
+        }
+        assertEquals(1, unbound.unlinks)
+        service.onBind(intent)
+        val racing = LeaseBinder { service.onUnbind(intent) }
+        assertThrows(IllegalStateException::class.java) {
+            plugin.initializePluginV3(init(racing), null, null, null)
+        }
+        assertEquals(1, racing.unlinks)
+        service.onBind(intent)
+        val third = LeaseBinder()
+        plugin.initializePluginV3(init(third), null, null, null)
+        assertEquals(1, third.links)
+        plugin.shutdownPlugin()
+        assertEquals(1, third.unlinks)
+    }
+
     private fun assertTerminalFailure(withFixture: Boolean, expectedMessage: String) {
         val context = RuntimeEnvironment.getApplication()
         AsterPluginRuntime.initialize(context)
@@ -139,7 +198,7 @@ class AsterHostLifecycleTest {
     private fun boundPlugin(): AsterWearTakPluginBinder {
         val lifecycle = PluginLifecycleMachine()
         lifecycle.dispatch(PluginLifecycleEvent.BIND_ATTACHED)
-        return AsterWearTakPluginBinder(lifecycle)
+        return AsterWearTakPluginBinder(lifecycle, RuntimeEnvironment.getApplication())
     }
 
     private fun hostInit() = PluginInitParcel(
@@ -154,5 +213,18 @@ class AsterHostLifecycleTest {
         assertEquals("failed", state.getString("action_state"))
         assertFalse(state.getBoolean("action_pending"))
         assertTrue(state.getString("last_message")!!.contains("Start the Aster plugin"))
+    }
+
+    private class LeaseBinder(private val onLink: () -> Unit = {}) : IBinder by Binder() {
+        var links = 0
+        var unlinks = 0
+        override fun linkToDeath(recipient: IBinder.DeathRecipient, flags: Int) {
+            links++
+            onLink()
+        }
+        override fun unlinkToDeath(recipient: IBinder.DeathRecipient, flags: Int): Boolean {
+            unlinks++
+            return true
+        }
     }
 }

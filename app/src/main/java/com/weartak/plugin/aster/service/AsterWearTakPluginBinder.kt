@@ -1,9 +1,12 @@
 package com.weartak.plugin.aster.service
 
+import android.content.Context
+import android.os.Binder
 import android.os.Bundle
 import android.os.RemoteException
 import android.util.Log
 import com.weartak.plugin.aster.BuildConfig
+import com.weartak.plugin.aster.transport.AsterTransportHostBinding
 import com.weartak.plugin.sdk.WearTakPluginContract
 import com.weartak.plugin.sdk.aidl.IWearTakHostCallback
 import com.weartak.plugin.sdk.aidl.IWearTakPlugin
@@ -31,12 +34,18 @@ import com.weartak.plugin.sdk.validation.ContractValidationResult
 import com.weartak.plugin.sdk.validation.MainUiSchemaContractValidator
 import com.weartak.plugin.sdk.validation.PluginMetadataValidator
 import com.weartak.plugin.sdk.v2.aidl.IWearTakPluginHostControlV2
+import com.weartak.plugin.sdk.v3.aidl.IWearTakPluginHostControlV3
 
 class AsterWearTakPluginBinder(
     private val lifecycle: PluginLifecycleMachine,
+    private val context: Context,
 ) : IWearTakPlugin.Stub() {
     @Volatile
     private var hostCallback: IWearTakHostCallback? = null
+    private val transportLock = Any()
+    private var transportHost: AsterTransportHostBinding? = null
+    private var transportGeneration = 0L
+    private var transportAttached = false
 
     private val guard by lazy { PluginBinderGuard(TAG, lifecycle) }
 
@@ -74,7 +83,18 @@ class AsterWearTakPluginBinder(
         initializeHost("initializePluginV2", init)
     }
 
+    override fun initializePluginV3(
+        init: PluginInitParcel?,
+        pluginControl: IWearTakPluginControl?,
+        pluginControlV2: IWearTakPluginHostControlV2?,
+        pluginControlV3: IWearTakPluginHostControlV3?,
+    ) {
+        initializeHost("initializePluginV3", init)
+    }
+
     private fun initializeHost(operation: String, init: PluginInitParcel?) {
+        val callerUid = Binder.getCallingUid()
+        val generation = synchronized(transportLock) { transportGeneration }
         guard.command(
             operation = operation,
             onShutdown = { emitIllegalState(operation) },
@@ -91,8 +111,38 @@ class AsterWearTakPluginBinder(
                         throw IllegalArgumentException("Invalid host initialization: ${result.issues}")
                 }
             }
+            val verified = AsterTransportHostBinding.discover(context, init, callerUid)
+            synchronized(transportLock) {
+                if (generation != transportGeneration || (verified != null && !transportAttached)) {
+                    verified?.close()
+                    throw IllegalStateException("Host binding changed during transport initialization.")
+                }
+                transportHost?.close()
+                transportHost = verified
+                transportGeneration++
+            }
             dispatch(PluginLifecycleEvent.INITIALIZED)
         }
+    }
+
+    internal fun attachHost() {
+        synchronized(transportLock) {
+            if (!transportAttached) {
+                transportAttached = true
+                transportGeneration++
+            }
+        }
+    }
+
+    internal fun detachHost() {
+        synchronized(transportLock) {
+            transportAttached = false
+            transportGeneration++
+            transportHost?.close()
+            transportHost = null
+        }
+        hostCallback = null
+        AsterPluginRuntime.detachHost()
     }
 
     override fun startPlugin() {
@@ -118,8 +168,7 @@ class AsterWearTakPluginBinder(
             operation = "shutdownPlugin",
             onShutdown = { emitIllegalState("shutdownPlugin") },
         ) {
-            hostCallback = null
-            AsterPluginRuntime.setHostCallback(null)
+            detachHost()
             dispatch(PluginLifecycleEvent.HOST_SHUTDOWN)
         }
     }

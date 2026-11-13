@@ -28,6 +28,7 @@ use jni::{
 type ProbeError = Box<dyn Error + Send + Sync>;
 
 mod validation;
+mod transport;
 
 static VERIFIER_INITIALIZED: AtomicBool = AtomicBool::new(false);
 

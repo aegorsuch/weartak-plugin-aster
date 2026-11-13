@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.RemoteException
@@ -18,6 +19,13 @@ import com.weartak.plugin.sdk.model.PluginInitParcel
 import com.weartak.plugin.sdk.model.PluginStatusParcel
 import com.weartak.plugin.sdk.model.SensorEventParcel
 import com.weartak.plugin.sdk.model.SharedBufferParcel
+import com.weartak.plugin.sdk.transport.TransportContract
+import com.weartak.plugin.sdk.transport.aidl.IPluginTransportCallbackV1
+import com.weartak.plugin.sdk.transport.aidl.IPluginTransportHostV1
+import com.weartak.plugin.sdk.transport.model.TransportCapabilitiesParcel
+import com.weartak.plugin.sdk.transport.model.TransportDeliveryParcel
+import com.weartak.plugin.sdk.transport.model.TransportMessageParcel
+import com.weartak.plugin.sdk.transport.model.TransportResultParcel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -25,13 +33,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class AsterWearTakHostInstrumentation : Instrumentation() {
+    private var stage = "publish-restart"
+
     override fun onCreate(arguments: Bundle?) {
+        stage = arguments?.getString("stage") ?: stage
         start()
     }
 
     override fun onStart() {
         try {
-            val result = runProbe()
+            val result = when (stage) {
+                "publish-restart" -> runProbe()
+                "transport-authentication" -> runTransportAuthentication()
+                else -> error("Unknown host probe stage: $stage")
+            }
             finish(Activity.RESULT_OK, Bundle().apply {
                 putString("result", result)
             })
@@ -40,6 +55,112 @@ class AsterWearTakHostInstrumentation : Instrumentation() {
                 putString("error", error.stackTraceToString())
             })
         }
+    }
+
+    private fun runTransportAuthentication(): String {
+        check(Build.HARDWARE in setOf("ranchu", "goldfish") &&
+            "x86_64" in Build.SUPPORTED_ABIS
+        ) { "Transport authentication probe requires a disposable x86_64 emulator." }
+        val context = targetContext
+        val binding = bindPlugin(context)
+        val plugin = binding.plugin
+        var shutdown = false
+        try {
+            val callerUid = context.applicationInfo.uid
+            check(context.packageManager.getApplicationInfo(PLUGIN_PACKAGE, 0).uid != callerUid) {
+                "Transport probe must use a distinct Android application UID."
+            }
+            val remote = plugin.asBinder()
+            check(remote.queryLocalInterface(requireNotNull(remote.interfaceDescriptor)) == null) {
+                "Probe must exercise remote Binder, not an in-process interface."
+            }
+            val host = InactiveTransportHost()
+            fun init(
+                uid: Int = callerUid,
+                packageName: String = context.packageName,
+                version: Int = TransportContract.VERSION,
+                control: IBinder? = host,
+                expected: String = PLUGIN_PACKAGE,
+            ) = PluginInitParcel(
+                hostPackageName = packageName,
+                hostUid = uid,
+                pluginIdExpected = expected,
+                hostExtras = Bundle().apply {
+                    putInt(TransportContract.EXTRA_VERSION, version)
+                    if (control != null) putBinder(TransportContract.EXTRA_CONTROL, control)
+                },
+            )
+            fun initialize(value: PluginInitParcel) = plugin.initializePluginV2(value, null, null)
+            fun requireState(expected: String) {
+                val actual = plugin.status.state.name
+                check(actual == expected) { "Remote lifecycle expected $expected, got $actual." }
+            }
+
+            initialize(init())
+            plugin.startPlugin()
+            requireState("RUNNING")
+            expectRejection<SecurityException> { initialize(init(uid = callerUid + 1)) }
+            expectRejection<SecurityException> { initialize(init(packageName = "android")) }
+            expectRejection<IllegalArgumentException> { initialize(init(expected = "$PLUGIN_PACKAGE.wrong")) }
+            expectRejection<IllegalArgumentException> { initialize(init(version = TransportContract.VERSION + 1)) }
+            expectRejection<IllegalArgumentException> { initialize(init(control = null)) }
+            requireState("RUNNING")
+
+            initialize(init())
+            requireState("READY")
+            plugin.startPlugin()
+            plugin.stopPlugin()
+            requireState("STOPPED")
+            plugin.startPlugin()
+            requireState("RUNNING")
+            initialize(PluginInitParcel(
+                hostPackageName = context.packageName,
+                hostUid = callerUid,
+                pluginIdExpected = PLUGIN_PACKAGE,
+                hostExtras = Bundle(),
+            ))
+            plugin.shutdownPlugin()
+            shutdown = true
+            plugin.startPlugin()
+            requireState("SHUTDOWN")
+            check(!host.called.get()) { "Authentication advertised or used an unfinished route." }
+            return "ANDROID_SDK_CROSS_UID_TRANSPORT_AUTH_LIFECYCLE_OK"
+        } finally {
+            try {
+                if (!shutdown) plugin.shutdownPlugin()
+            } finally {
+                context.unbindService(binding.connection)
+            }
+        }
+    }
+
+    private inline fun <reified T : RuntimeException> expectRejection(action: () -> Unit) {
+        try {
+            action()
+        } catch (failure: RuntimeException) {
+            if (failure is T) return
+            throw failure
+        }
+        error("Remote Binder did not reject ${T::class.java.simpleName}.")
+    }
+
+    private class InactiveTransportHost : IPluginTransportHostV1.Stub() {
+        val called = AtomicBoolean(false)
+        private fun unexpected(): Nothing {
+            called.set(true)
+            error("Authentication must not activate a transport route.")
+        }
+        override fun getHostCapabilities(): TransportCapabilitiesParcel = unexpected()
+        override fun registerTransport(
+            capabilities: TransportCapabilitiesParcel?, callback: IPluginTransportCallbackV1?,
+        ): TransportResultParcel = unexpected()
+        override fun unregisterTransport(sessionId: String?): TransportResultParcel = unexpected()
+        override fun reportDelivery(
+            sessionId: String?, delivery: TransportDeliveryParcel?,
+        ): TransportResultParcel = unexpected()
+        override fun receiveMessage(
+            sessionId: String?, channelId: String?, message: TransportMessageParcel?,
+        ): TransportResultParcel = unexpected()
     }
 
     private fun runProbe(): String {

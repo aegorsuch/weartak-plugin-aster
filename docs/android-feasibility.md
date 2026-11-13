@@ -1166,3 +1166,369 @@ blocked on a protected provisioning/provider design, distinct durable
 per-watch identities, a native peer lifecycle/host transport adapter, real
 host trust/discovery tests, and background/resource/battery/recovery
 qualification. Signed evaluation packaging does not remove those gates.
+
+## Transport message framing (2026-11-12, not yet a running transport)
+
+The transport extension inspected in the actual host is an additive source
+overlay, not part of SDK main by itself. The plugin and test host now use the
+same canonical CI-built combined SDK as that host. Exact source, overlay,
+artifact-job and binary pins are in
+`third_party/weartak-plugin-sdk/PROVENANCE.md`. The base plugin API remains 1;
+implementing the appended V3 initializer satisfies the newer Binder class
+without advertising PCM or changing the existing lifecycle.
+
+`AsterMessageCodec` encodes the real `TransportMessageParcel`, preserving
+chat text or CoT XML bytes plus message ID, sender UID, recipient UID,
+callsign, workspace, external ID and optional sent timestamp. This is a
+versioned big-endian `WAT1` frame, not serialized Android Parcel data.
+It writes one byte for payload kind, six length-prefixed UTF-8 metadata
+fields (signed 32-bit length, `-1` for nullable absence), a timestamp presence
+byte and optional signed 64-bit timestamp, then a 32-bit payload length and
+payload. Required metadata cannot be absent. Chat requires recipient UID and
+sender callsign because the actual host needs both to reconstruct CoT.
+
+The codec preserves the SDK's 49,152-byte payload and 128-byte metadata
+limits. Its maximum frame is 49,962 bytes; sizes are checked before allocation.
+Malformed UTF-8, lossy metadata strings, unsupported versions/kinds, invalid
+timestamps, truncation and trailing bytes are rejected, not truncated.
+Session/channel identifiers and admission deadlines are deliberately not
+reinterpreted as portable sender identities, Event TTLs or delivery receipts.
+Those policies still belong to the native/host adapter.
+
+Four JVM cases exercise round trips, exact payload bounds, malformed frames
+and host-ingress chat requirements. This code does not yet register a host
+route, commit an arbitrary payload to native Aster, start a persistent peer,
+or authenticate a sender. No new APK or watch qualification follows from it.
+
+The native Rust API does expose protected bootstrap through
+`NodeConfig::from_protected_bytes` and `NodeConfig::open_secret_ref`; absence
+of a C ABI entry point does not mean the Rust seam is missing. However, the
+pinned `aster-provisioning-age` provider's
+[ADR 0018](https://github.com/defenseunicorns/aster/blob/d8b8e4141fc6b1accc6f183e6ad65d03bc3b0679/docs/decisions/0018-age-provisioning-provider.md)
+explicitly prohibits that experimental provider as a production default.
+Neither bootstrap nor artifact encryption establishes Android key custody,
+independent per-watch identities, import/recovery policy or software-erasure
+semantics. No experimental provider was silently selected.
+
+Reliable host ingress also needs an explicit retry contract. In the pinned
+host, `PluginTransportHostV1Impl.receiveMessage` calls
+`TransportSession.admitInbound` before CoT normalization and ingestion.
+Admission reserves the message ID immediately. A subsequent ingestion failure
+can therefore return `UNAVAILABLE`, while a retry of the same ID returns
+`DUPLICATE` without establishing successful prior ingestion. The plugin must
+not translate that duplicate into a delivery receipt or native Event
+acknowledgment based solely on that response. Transactional/in-flight-versus-committed deduplication or an
+explicit durable ingestion receipt is a host-side dependency; this plugin
+change does not alter the host or invent that guarantee.
+
+## Synthetic resident peer and retained ingress (in progress)
+
+The user selected a synthetic-only functional integration pilot, with no live
+credentials. `spike/native/src/transport.rs` adds a resident peer, explicit
+carrier-to-mission peer binding, distinct local/remote mission checks, bounded
+opaque Event publication and a durable consumer subscription. Repeating a
+message ID with identical retained bytes reuses its Event; conflicting bytes
+are rejected. Journal results are read back before local publication-result
+acknowledgment. Neither local commit nor this consumer acknowledgment proves
+remote host or recipient delivery.
+Startup now also requires the known public deterministic fixture authority
+(reference generator seed `0xb7`); another authority is rejected before state
+creation or networking. This prevents accidentally treating an unprotected
+nonpilot mission bundle as supported operational provisioning. An independent
+synthetic-authority negative test covers rejection without changing the source
+bundle or creating node state.
+
+Native CI now runs loopback two-peer tests before Android cross-builds.
+The tests target authenticated publisher/logical-key/payload preservation,
+both directions, the exact 4,096-byte pilot envelope budget, malformed publication
+bounds, unacknowledged receiver restart, durable consumer acknowledgment and
+publisher restart/idempotence. These are native Linux synthetic tests, not
+Android JNI, actual WearTAK or two-watch qualification. Canonical native job
+7901629 in pipeline 1855594 passed both tests and rebuilt ARMv7/ARM64 at
+`7c33cef57030161c02ce4f849d1f7e7a0ba75348`. The full pipeline's host checks
+were blocked before tests by repeated Artifactory token-service HTTP 504
+responses, not by an observed credential rejection. This implementation must
+not be presented as a qualified working host route.
+
+The upstream application-owned example journal imposes a 4,096-byte intent
+and 64-byte logical-key policy. The pilot preserves that policy rather than
+patching it: its negotiated host payload ceiling is **3,286 bytes**, reserving
+810 bytes for the worst-case WAT1 metadata. The generic codec's 49,152-byte SDK
+payload support is not the pilot's advertised capacity. Oversized messages
+are rejected explicitly before admission/retention, never truncated.
+Logical keys contain the fixed prefix plus the SHA-256 digest of the complete
+UTF-8 message ID (50 bytes total); the complete original ID stays in WAT1.
+Exact-boundary and one-extra-byte tests include multibyte payloads and all
+six maximum-width metadata fields.
+
+`AsterPilotInbox` and `AsterPilotIngress` provide the next independently
+testable host-ingress pieces. A source Event is identity-bound and strictly
+decoded, then retained in an owner-only inbox before native acknowledgment.
+The write forces file contents, atomically renames the record and forces its
+directory; errors prevent acknowledgment. Stored records have bounded lengths
+and integrity checks. Restarted ingress can replay the retained envelope
+through the actual SDK `receiveMessage` interface on a worker thread.
+An authenticated host binding/session must be supplied by a future lifecycle
+adapter; these helpers do not authenticate a Binder supplied by a caller.
+
+`ACCEPTED` is tracked only for the current host/session in memory. A fresh
+host/session or plugin restart retries retained entries; duplicates remain
+possible. `DUPLICATE` and other unsuccessful responses fail explicitly and
+do not remove a record. There is deliberately no inbox deletion API and no
+invented device/recipient delivery receipt. Retention stops at the SDK's
+32-message pending budget and applies backpressure instead of evicting data.
+A durable host receipt or an explicitly approved retention/recovery policy is
+still needed for sustained operational use.
+
+Four JVM cases target durable-copy-before-native-ack ordering, restart replay,
+ambiguous duplicate recovery, capacity/identity backpressure and corruption.
+Their POSIX directory-fsync cases are skipped on Windows and require canonical
+Linux CI; they use an in-process fake host, not cross-UID Binder or real CoT
+ingestion. Android filesystem/JNI execution remains a separate qualification
+gate. No service registers or advertises this unfinished pilot transport.
+The first canonical Linux execution passed all 12 cases with no skips,
+including the four inbox/ingress cases.
+
+`AsterPilotHostSession` adds a separately testable outbound Binder callback
+adapter. Its caller must first verify the host initialization UID, package
+and signing identity, start the native pilot and own a serialized worker.
+No application service calls this adapter yet. It registers outbound-only
+capabilities at the negotiated byte ceiling, checks actual callback caller
+UID/session and configured TAK identities, encodes before admission, snapshots
+payload bytes and defers publication to the worker. Oversize or identity
+rejection does not reserve the message ID. Closing revokes queued work; work
+already begun may commit an immutable Event and is not retractable.
+
+Successful local publication reports only `CHANNEL_SUBMITTED`, never channel
+or recipient delivery. Device/recipient receipts are not negotiated.
+Cancellation is explicitly unsupported; native failure or uncertain completion
+reports failure without promising the Event cannot arrive later. Admission
+expiration releases local pending capacity but does not retract committed
+Events. Four fake-host/publisher cases cover UTF-8 byte boundaries, rejected-ID
+retry, byte snapshots, caller/session/close fences, deadlines, failure semantics
+and both CoT/chat framing. These are JVM contract tests, not actual host
+registration, JNI execution or a service lifecycle/provisioning implementation.
+
+Canonical pipeline [1855626](https://git.tak.gov/weartak-plugins/weartak-plugin-aster/-/pipelines/1855626)
+passed all required jobs at `e87a72a3e71371d1db35577ae84dfd32871b491d`.
+Native job 7901728 passed all three synthetic tests, including the authority
+rejection case, and rebuilt ARMv7/ARM64 release libraries. Host job 7901727
+reported 18 passed, zero failed and zero skipped, covering the negotiated
+byte boundaries, retained inbox and outbound callback adapter. Each job
+succeeded after one retry of a runner-system failure; the earlier pod failures
+were not source-test failures. This establishes current-source Linux/JVM and
+cross-build evidence only, not Android JNI execution or actual host/watch
+qualification. The service route remains unregistered.
+
+Service initialization now authenticates an offered optional transport
+extension before extracting or retaining its Binder. The actual calling UID
+must match the claimed UID and the installed host package's UID; Android's
+package-signature comparison must match the plugin's signing identity.
+This supplements, not replaces, the manifest's signature-protected service.
+Missing optional transport extras preserve legacy diagnostics; malformed,
+unsupported or dead offered extensions fail explicitly at initialization.
+The plugin does not accept a claimed UID as authentication.
+
+The authenticated Binder has a death lease, and replacement, shutdown,
+unbind and destruction release retained leases and host callbacks.
+Generation fences reject initialization that races an unbind/replacement;
+an old detached plugin Binder cannot retain a new transport lease.
+No capability query, route registration or networking occurs during this
+discovery. JVM cases use simulated package signatures/callers/death, plus
+service initialization/teardown; this is not cross-UID Android verification.
+Native ownership, explicit distinct-node provisioning and runtime route
+wiring still gate transport activation.
+
+`AsterNativeOwnership` now fences the existing diagnostic path and the
+resident pilot against opening the same app-private mission/counter store
+concurrently. Pilot handles carry an identity token; an old handle cannot
+publish through or stop its replacement. Startup/shutdown uncertainty blocks
+reopening state until an app restart, rather than assuming cleanup succeeded.
+The lazy native initializer and the exact existing `plugin-state` directory
+are shared; no mission identity or counter store is cloned.
+
+`AsterPilotController` provides the worker-owned outbound lifecycle helper:
+native startup precedes registration, and immediate local revocation fences
+queued sends before worker-side unregister/shutdown. A lost host binding or
+closed host session is detected at the next worker tick; callbacks and queued
+work reject the inactive binding immediately. Native shutdown is attempted
+even if unregister fails, and multiple cleanup failures remain visible.
+Local submission is still the only successful receipt. Expiry releases
+admissions, not immutable Events. The owner must schedule ticks on its same
+serialized worker when using manual `start`. Explicit `startScheduled` uses
+that same single scheduled worker for one-second fixed-delay ticks. Closure
+cancels the timer without interrupting native work; binding/session loss or
+publication failure triggers worker-side shutdown, and tick/cleanup failures
+are logged rather than disappearing into the scheduler. No background service
+or production route is activated.
+
+An unsuccessful or unconfirmed native publication now retires its local
+session before reporting failure to the host. Queued sends cannot publish
+through a potentially poisoned journal, even if failure reporting or host
+unregister fails. The next owner tick attempts native shutdown. Recovery
+requires a fresh lifecycle/registration and the original retained Event
+state/message ID; failure still does not prove that an Event was not committed.
+
+JVM cases cover store ownership/stale handles, uncertain lifecycle transitions,
+registration/publication failure, queued-send fencing, expiry and cleanup failure
+ordering and automatic scheduled shutdown with fake native/host implementations. This is not Android JNI,
+background/battery or actual-host qualification. The service does not construct
+or activate this controller yet; explicit synthetic provisioning and qualified
+route activation remain required. No physical networking or watch writes were
+performed.
+
+The emulator-only exchange probe also starts the scheduled lifecycle and
+revokes its fake host session after native restart/inbox replay. It waits for
+actual JNI ownership shutdown without manually ticking or closing the peer,
+and checks that retained inbox copies remain. This still does not qualify
+actual WearTAK ingestion or production background/battery behavior.
+The local API36/x86_64 pass used explicitly local app code with unchanged
+canonical native/peer artifacts from pipeline1856594. Scheduled JNI shutdown
+and retained-copy checks passed; this mixed build is not a canonical signed
+qualification artifact or a new cross-UID host-authentication result.
+
+For the next Android qualification pass, canonical CI also cross-builds
+x86_64 JNI separately under `build/emulator-jni`; ARM release libraries remain
+under `build/jni`. It emits two deterministic public synthetic node bundles
+and debug-only emulator APKs, with hashes. These are not signed operational
+release/watch artifacts and are not published by the release workflow.
+`describePilot` describes public carrier/mission IDs from the exact selected
+pilot state directory; it rejects a nonpilot authority before creating state.
+Description requires a stopped mission: a running node holds the bundle's
+exclusive custody lease. The native peer tests check stable identity between
+shutdown and restart, not by opening a second live mission handle.
+
+The app's debug-only `AsterPilotInstrumentation` and the peer probe's
+`pilot-exchange` stage refuse physical hardware and restrict exchange to
+emulator loopback. They target real JNI publication, typed CoT/chat envelopes,
+the exact UTF-8 byte limit, retained inbox/native acknowledgment/restart and
+diagnostic-vs-resident ownership. Host callbacks/ingestion remain fake and
+in-process; this cannot qualify actual WearTAK ingestion or cross-UID transport.
+The production service still does not activate a route. Source-specific
+canonical and emulator execution results follow below.
+
+The core ingress owner reports a separate host-only reserve/commit repair on
+WEARTAK-299, with its tests awaiting the exact pinned SDK. The coordinator
+reconfirmed no newer passed tests or canonical merged host revision. This is not a
+validated change to the host revision pinned above. Even after that repair,
+admission remains in memory: a crash between the side effect and commit may
+replay, and neither `ACCEPTED` nor `DUPLICATE` establishes durable delivery.
+No live provisioning, new release, physical networking or watch writes were
+performed for these additions. README remains unchanged.
+
+### Protected matching-certificate emulator qualification lane
+
+`signed-emulator-qualification` is an explicit protected-main-only web/API job.
+After its CI configuration reaches protected main, select `main` in
+[Run pipeline](https://git.tak.gov/weartak-plugins/weartak-plugin-aster/-/pipelines/new)
+and set `ASTER_SIGNED_QUALIFICATION=true`. Push and merge-request pipelines cannot
+run this signing job. The ordinary push-only evaluation publisher cannot run
+in this web/API qualification pipeline.
+
+The job waits for native, Android validation, host-contract and CI-contract
+checks. It verifies all three same-pipeline emulator APK hashes, signatures,
+package/version identities and native bytes before re-signing with existing
+protected signing inputs. It then verifies the exact pinned canonical core
+certificate, package/version, x86_64-only native bytes and Aster legal assets.
+Production Gradle signing/ABI packaging remains unchanged.
+
+Outputs are isolated in `build/qualification-apks`, restricted to Maintainers
+and expire after seven days. Each APK has a SHA256 and JSON provenance recording
+source/pipeline/job, input/output hashes, certificate and qualification-only
+scope. No qualification output is published, installed on watches or advertised
+as operational. These APKs retain debug-only synthetic probes; matching signing
+does not establish actual-core integration, durable delivery or watch readiness.
+Execution still requires a separately qualified signed ARM64 core host artifact
+on authorized disposable emulator hardware. This lane is not yet evidence that
+such artifacts have been built or actual-core qualification has passed.
+
+### First real Android pilot execution: publication storage bound
+
+Canonical pipeline 1855735 at
+`a3786137b18615ba69f9229268e44a089f6c59c7` passed all required checks,
+including 31 JVM cases and native tests/three-ABI builds. Its hash-verified
+debug APKs ran only on a fresh session-owned API 36 x86_64 emulator with
+distinct public synthetic nodes and loopback endpoints. This was real JNI
+execution between two Android processes, but fake in-process host callbacks.
+
+The full typed UTF-8 envelope failed publication with `native journal exceeds
+bound`; the next operation correctly refused the poisoned journal until
+close/recovery. The peer timed out, so Android inbox/acknowledgment/restart
+qualification was not reached. The diagnostic/resident ownership conflict
+was rejected as expected. No operational success or actual-host qualification
+is established, and the failed emulator state was preserved.
+
+The pinned upstream publication journal serializes byte arrays as JSON decimal
+numbers. Its 16 KiB checkpoint guard cannot hold every otherwise-valid
+4,096-byte intent plus metadata/receipt. This is data-dependent, not an
+Android-only backend difference: the earlier Linux maximum-frame test used
+zero bytes with much smaller JSON encoding. The new isolated patch raises
+only the checkpoint serialization guard to 20 KiB, leaving intent and pilot
+payload limits unchanged. Native regression now uses worst-case JSON byte
+values and reopens the sender journal.
+
+Modeling the exact upstream JSON state with the public failed chat fixture
+gives 16,267 bytes before publication and at least 16,429 bytes after adding
+the receipt, exceeding the old 16,384-byte guard. This is a serialization
+model, not an extracted database record. The Event can commit before receipt
+persistence fails: failure must not be interpreted as absence, cancellation
+or safe reuse of a different message ID. The retained original intent and
+numbered recovery are necessary. A conservative model including maximum
+pilot byte values, receipts, recovery nonce and u64 fields uses 17,507 bytes,
+below the new 20,480-byte guard.
+
+Fixed runtime source `ebe72079fe94269f024a1573b04d3c3c0ed3b0cf` passed
+canonical pipeline 1855771: native job 7902634 passed all three cases,
+including the unacknowledged worst-case checkpoint/restart regression, and
+built ARMv7, ARM64 and x86_64 JNI. Host job 7902632 passed 31 JVM cases with
+zero skips/failures; CI contract and Android validation jobs also passed.
+
+Hash-verified exact-source APKs from job 7902635 then passed real JNI exchange
+on a second fresh owned API 36 x86_64 emulator. Both instrumentation success
+markers were recorded. Typed CoT/chat traveled both directions between
+distinct synthetic nodes over loopback. The 3,287-byte callback was rejected
+before admission, then the same ID with 3,286 bytes succeeded; the maximum
+typed envelope was 4,096 bytes. Actual Android file/rename/directory force,
+retained inbox replay, native acknowledgment across resident restart and
+stale-handle rejection passed. Failed-source and passing-source emulator
+state were retained separately; both emulators were stopped.
+
+Host callbacks/ingestion were still fake and in-process. This does not
+qualify actual WearTAK/cross-UID Binder ingestion, application-process crash
+or power-loss recovery, production provisioning, background/battery behavior
+or either physical watch. A read-only canonical host check still found main
+at `00290203f9a6bb09870c53f2cdac0e110ed88125`; no merged ingress repair was
+established. Production route remains disabled; no merge, release or watch
+installation was performed.
+
+### Real cross-UID SDK authentication probe
+
+The existing SDK host instrumentation now offers an emulator-only
+`transport-authentication` stage. It binds the actual signature-protected
+plugin service from a different installed application UID and checks that
+the SDK interface is a remote Binder proxy. Valid transport initialization
+and replacement must succeed; forged caller UID, foreign package ownership,
+wrong plugin target, unsupported version and missing transport Binder must
+fail explicitly across IPC without changing the running lifecycle.
+
+The probe also checks initialize/start/stop/restart/shutdown and legacy
+initialization without the optional extension. SDK reinitialization returns
+the lifecycle to `READY`, so a new start is required before stop. The offered
+transport host fails if any capabilities, registration, delivery or ingress
+method is called: authentication must not activate this unfinished route.
+No native publication, mission provisioning or network exchange is performed
+by this authentication stage.
+
+Local debug APKs passed the real cross-UID stage on a separate fresh API 36
+x86_64 emulator. A corrected host-probe APK was installed as a same-certificate,
+data-preserving update after checking both public APK signer fingerprints.
+The plugin packaged hash-verified canonical JNI from job 7902634, but these
+local APKs are not canonical TAK.gov artifacts. Emulator was stopped and
+its synthetic state retained. CI now exports the SDK host-probe APK alongside
+the emulator app/peer, with checksums, so the exact-source canonical APK trio
+can repeat native exchange and real Binder authentication together. Canonical
+qualification of this new stage remains pending.
+
+This is a minimal SDK test host, not WearTAK core. It does not qualify core
+CoT/chat ingestion, an untrusted signer bypass, host-process death, production
+provisioning or either watch. The service still advertises no route.
