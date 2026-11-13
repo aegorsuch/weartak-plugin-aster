@@ -1217,6 +1217,59 @@ Admission reserves the message ID immediately. A subsequent ingestion failure
 can therefore return `UNAVAILABLE`, while a retry of the same ID returns
 `DUPLICATE` without establishing successful prior ingestion. The plugin must
 not translate that duplicate into a delivery receipt or native Event
-acknowledgment. Transactional/in-flight-versus-committed deduplication or an
+acknowledgment based solely on that response. Transactional/in-flight-versus-committed deduplication or an
 explicit durable ingestion receipt is a host-side dependency; this plugin
 change does not alter the host or invent that guarantee.
+
+## Synthetic resident peer and retained ingress (in progress)
+
+The user selected a synthetic-only functional integration pilot, with no live
+credentials. `spike/native/src/transport.rs` adds a resident peer, explicit
+carrier-to-mission peer binding, distinct local/remote mission checks, bounded
+opaque Event publication and a durable consumer subscription. Repeating a
+message ID with identical retained bytes reuses its Event; conflicting bytes
+are rejected. Journal results are read back before local publication-result
+acknowledgment. Neither local commit nor this consumer acknowledgment proves
+remote host or recipient delivery.
+
+Native CI now runs loopback two-peer tests before Android cross-builds.
+The tests target authenticated publisher/logical-key/payload preservation,
+both directions, the exact 49,962-byte envelope budget, malformed publication
+bounds, unacknowledged receiver restart, durable consumer acknowledgment and
+publisher restart/idempotence. These are native Linux synthetic tests, not
+Android JNI, actual WearTAK or two-watch qualification. Validation is pending;
+the implementation must not be presented as a qualified working host route.
+
+`AsterPilotInbox` and `AsterPilotIngress` provide the next independently
+testable host-ingress pieces. A source Event is identity-bound and strictly
+decoded, then retained in an owner-only inbox before native acknowledgment.
+The write forces file contents, atomically renames the record and forces its
+directory; errors prevent acknowledgment. Stored records have bounded lengths
+and integrity checks. Restarted ingress can replay the retained envelope
+through the actual SDK `receiveMessage` interface on a worker thread.
+An authenticated host binding/session must be supplied by a future lifecycle
+adapter; these helpers do not authenticate a Binder supplied by a caller.
+
+`ACCEPTED` is tracked only for the current host/session in memory. A fresh
+host/session or plugin restart retries retained entries; duplicates remain
+possible. `DUPLICATE` and other unsuccessful responses fail explicitly and
+do not remove a record. There is deliberately no inbox deletion API and no
+invented device/recipient delivery receipt. Retention stops at the SDK's
+32-message pending budget and applies backpressure instead of evicting data.
+A durable host receipt or an explicitly approved retention/recovery policy is
+still needed for sustained operational use.
+
+Four JVM cases target durable-copy-before-native-ack ordering, restart replay,
+ambiguous duplicate recovery, capacity/identity backpressure and corruption.
+Their POSIX directory-fsync cases are skipped on Windows and require canonical
+Linux CI; they use an in-process fake host, not cross-UID Binder or real CoT
+ingestion. Android filesystem/JNI execution remains a separate qualification
+gate. No service registers or advertises this unfinished pilot transport.
+
+The core ingress owner reports a separate host-only reserve/commit repair on
+WEARTAK-299, with its tests awaiting the exact pinned SDK. This is not a
+validated change to the host revision pinned above. Even after that repair,
+admission remains in memory: a crash between the side effect and commit may
+replay, and neither `ACCEPTED` nor `DUPLICATE` establishes durable delivery.
+No live provisioning, new release, physical networking or watch writes were
+performed for these additions. README remains unchanged.
