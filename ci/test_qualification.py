@@ -90,6 +90,13 @@ class QualificationTest(unittest.TestCase):
             with self.assertRaises(qualification.QualificationError):
                 qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash)
 
+    def test_metadata_uses_aapt2_for_package_identity(self):
+        with patch.object(qualification, "run", return_value=self.badging) as tool:
+            qualification.verify_payload(self.apk, Path("tools"), self.identity, self.native_hash)
+        command = tool.call_args.args[0]
+        self.assertEqual(["dump", "badging", str(self.apk)], command[1:])
+        self.assertTrue(command[0].endswith("aapt2"))
+
     def prepare_inputs(self):
         directory = self.root / "build/emulator-apks"
         directory.mkdir(parents=True)

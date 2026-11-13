@@ -82,7 +82,7 @@ def verify_apk(apk, tools, identity, native_hash):
 
 
 def verify_payload(apk, tools, identity, native_hash):
-    badging = run([str(tools / "aapt"), "dump", "badging", str(apk)])
+    badging = run([str(tools / "aapt2"), "dump", "badging", str(apk)])
     package = re.match(r"package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging)
     if package is None or package.groups() != identity:
         raise QualificationError("Unexpected qualification package/version.")
