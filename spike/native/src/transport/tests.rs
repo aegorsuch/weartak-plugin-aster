@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![cfg(unix)]
 use super::*;
-use aster_mesh::{ProvisioningAccess, ReferenceProvisioner};
+use aster_mesh::{ProvisioningAccess, ReferenceProvisioner, Scope, Topic};
 use std::{fs, net::UdpSocket, os::unix::fs::PermissionsExt, time::{Instant, SystemTime, UNIX_EPOCH}};
 
 struct Scratch(PathBuf);
@@ -33,11 +33,13 @@ impl Drop for Scratch {
     fn drop(&mut self) { fs::remove_dir_all(&self.0).expect("remove owned synthetic fixture directory"); }
 }
 
-fn receive(peer: &mut PilotPeer, expected: &[u8]) -> String {
+fn receive(peer: &mut PilotPeer, expected: &[u8], publisher: [u8; 32], message_id: &str) -> String {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(message) = peer.poll().unwrap() {
             assert_eq!(expected, message.payload);
+            assert_eq!(aster_node::format_node_id(publisher), message.publisher);
+            assert_eq!([KEY_PREFIX, message_id.as_bytes()].concat(), message.logical_key);
             return message.id;
         }
         assert!(Instant::now() < deadline, "synthetic peer transfer timed out");
@@ -72,10 +74,21 @@ fn persistent_two_node_publish_replay_ack_and_restart() {
     let mut a = PilotPeer::start(state_a.clone(), &bundle_a, address_a, peer_a).unwrap();
     drop(reservation_b);
     let mut b = PilotPeer::start(state_b.clone(), &bundle_b, address_b, peer_b).unwrap();
+    for invalid_id in ["", " ", "line\nbreak", &"\u{20ac}".repeat(43)] {
+        assert!(a.publish(invalid_id, b"WAT1bounded".to_vec()).is_err());
+    }
+    assert!(a.publish("too-large", vec![0; MAX_ENVELOPE + 1]).is_err());
+    assert!(a.publish("bad-version", b"WAT2not-supported".to_vec()).is_err());
     let first = b"WAT1synthetic arbitrary message one";
     let event_id = a.publish("synthetic-one", first.to_vec()).unwrap();
-    assert_eq!(event_id, receive(&mut b, first));
-    assert_eq!(event_id, receive(&mut b, first), "unacknowledged message must replay");
+    assert_eq!(event_id, receive(&mut b, first, mission_a, "synthetic-one"));
+    b.close().unwrap();
+    drop(b);
+    let mut b = PilotPeer::start(state_b.clone(), &bundle_b, address_b, peer_b).unwrap();
+    assert_eq!(
+        event_id, receive(&mut b, first, mission_a, "synthetic-one"),
+        "unacknowledged message must replay after receiver restart",
+    );
     assert!(b.acknowledge("wrong-event-id").is_err());
     b.acknowledge(&event_id).unwrap();
     assert_eq!(event_id, a.publish("synthetic-one", first.to_vec()).unwrap());
@@ -88,11 +101,16 @@ fn persistent_two_node_publish_replay_ack_and_restart() {
     drop(a);
     let mut a = PilotPeer::start(state_a, &bundle_a, address_a, peer_a).unwrap();
     assert_eq!(event_id, a.publish("synthetic-one", first.to_vec()).unwrap());
-    let second = b"WAT1synthetic arbitrary message two";
+    let mut second = vec![0; MAX_ENVELOPE];
+    second[..4].copy_from_slice(b"WAT1");
     let second_id = a.publish("synthetic-two", second.to_vec()).unwrap();
     assert_ne!(event_id, second_id);
-    assert_eq!(second_id, receive(&mut b, second));
+    assert_eq!(second_id, receive(&mut b, &second, mission_a, "synthetic-two"));
     b.acknowledge(&second_id).unwrap();
+    let reply = b"WAT1synthetic reverse-direction reply";
+    let reply_id = b.publish("synthetic-reply", reply.to_vec()).unwrap();
+    assert_eq!(reply_id, receive(&mut a, reply, mission_b, "synthetic-reply"));
+    a.acknowledge(&reply_id).unwrap();
     a.close().unwrap();
     b.close().unwrap();
 }

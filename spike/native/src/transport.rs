@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
-use aster_node::application::{EventItem, EventSubscriptionId};
+use aster_node::application::{EventId, EventSubscriptionId};
 use jni::objects::{JByteArray, JObject};
 use jni::sys::jobjectArray;
 use std::sync::Mutex;
@@ -23,7 +23,7 @@ struct PilotPeer {
     journal: numbered::Journal,
     subscription: EventSubscriptionId,
     expected_publisher: [u8; 32],
-    pending: Option<EventItem>,
+    pending: Option<EventId>,
 }
 
 impl PilotPeer {
@@ -140,7 +140,7 @@ impl PilotPeer {
                 {
                     return Err("unexpected publisher or envelope in synthetic pilot".into());
                 }
-                self.pending = Some(event.clone());
+                self.pending = Some(event.id);
                 return Ok(Some(Inbound {
                     id: event.id.to_string(),
                     publisher: aster_node::format_node_id(event.publisher),
@@ -153,8 +153,8 @@ impl PilotPeer {
     }
 
     fn acknowledge(&mut self, id: &str) -> Result<(), ProbeError> {
-        let event = self.pending.as_ref().filter(|value| value.id.to_string() == id)
-            .ok_or("acknowledgment does not match the outstanding pilot Event")?.id;
+        let event = self.pending.filter(|value| value.to_string() == id)
+            .ok_or("acknowledgment does not match the outstanding pilot Event")?;
         let events = self.running.as_ref().ok_or("pilot is stopped")?.selected_events();
         self.runtime.block_on(events.acknowledge(
             self.journal.client_context()?, self.subscription, event,
