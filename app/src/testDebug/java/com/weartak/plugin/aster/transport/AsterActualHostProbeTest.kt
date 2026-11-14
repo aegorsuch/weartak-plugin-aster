@@ -27,6 +27,7 @@ class AsterActualHostProbeTest {
         assertEquals(emptyList<Int>(), host.capabilities!!.outboundPayloadKinds)
         assertEquals(kinds, host.capabilities!!.inboundPayloadKinds)
         assertEquals(kinds, host.messages.map { it.payloadKind })
+        assertEquals("All Chat Rooms", host.messages.first().recipientUid)
         assertTrue(host.messages.all { it.payload.toString(Charsets.UTF_8).contains("synthetic emulator only") })
         assertEquals(1, host.unregistrations)
     }
@@ -55,7 +56,22 @@ class AsterActualHostProbeTest {
         assertEquals(0, host.unregistrations)
     }
 
-    private class Host(private val supportedKinds: List<Int> = kinds) : IPluginTransportHostV1.Stub() {
+    @Test
+    fun ingressRejectionIncludesHostDetailAndUnregisters() {
+        val host = Host(receiveResult = TransportResultParcel(
+            TransportResultCode.UNSUPPORTED, detail = "Payload kind not negotiated",
+        ))
+        val failure = assertThrows(IllegalStateException::class.java) {
+            AsterPilotInstrumentation().submitSyntheticIngress(host) {}
+        }
+        assertTrue(failure.message!!.contains("Payload kind not negotiated"))
+        assertEquals(1, host.unregistrations)
+    }
+
+    private class Host(
+        private val supportedKinds: List<Int> = kinds,
+        private val receiveResult: TransportResultParcel = TransportResultParcel(TransportResultCode.ACCEPTED),
+    ) : IPluginTransportHostV1.Stub() {
         var capabilities: TransportCapabilitiesParcel? = null
         val messages = mutableListOf<TransportMessageParcel>()
         var unregistrations = 0
@@ -81,7 +97,7 @@ class AsterActualHostProbeTest {
             val value = requireNotNull(message)
             check(value.payloadKind in requireNotNull(capabilities).inboundPayloadKinds)
             messages.add(value)
-            return TransportResultParcel(TransportResultCode.ACCEPTED)
+            return receiveResult
         }
 
         override fun unregisterTransport(sessionId: String?): TransportResultParcel {

@@ -1478,7 +1478,12 @@ its session cannot yet deliver retained CoT/chat to Core. An emulator-only
 debug probe separately registers inbound-only synthetic kinds with the actual
 authenticated host and attempts synthetic ingress. It does not activate the
 pilot controller or prove end-to-end Aster delivery. Execution against a newly
-matching-signed qualification APK remains pending.
+matching-signed qualification APK in private pipeline
+[1859005](https://git.tak.gov/weartak-plugins/weartak-plugin-aster/-/pipelines/1859005)
+reached the actual Core host on the offline ARM64-translating emulator. Core
+accepted registration but rejected the first synthetic chat with `UNSUPPORTED`
+(code 8); CoT was not attempted. The cause remains under investigation. This
+does not establish ingestion or watch readiness.
 
 Protected qualification pipeline
 1858717 at merged source `7cafb56ee6055bb3c83ee960d29711aeab862362` produced
