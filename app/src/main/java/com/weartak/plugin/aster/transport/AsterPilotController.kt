@@ -9,7 +9,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-/** Worker-owned synthetic outbound lifecycle. No service activates it without provisioning. */
+/** Worker-owned synthetic lifecycle. No service activates it without provisioning. */
 internal class AsterPilotController(
     private val binding: AsterTransportHostBinding,
     private val node: AsterPilotNode,
@@ -18,6 +18,7 @@ internal class AsterPilotController(
     private val peerTakUid: String,
     private val callingUid: () -> Int = Binder::getCallingUid,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val ingress: AsterPilotIngress? = null,
 ) {
     private val lock = Any()
     private var session: AsterPilotHostSession? = null
@@ -50,7 +51,7 @@ internal class AsterPilotController(
         try {
             val candidate = AsterPilotHostSession(
                 binding.host, binding.uid, localTakUid, peerTakUid, worker, node::publish,
-                callingUid, clock, ::bindingActive,
+                callingUid, clock, ::bindingActive, enableIngress = ingress != null,
             )
             val alreadyRevoked = synchronized(lock) {
                 session = candidate
@@ -78,7 +79,25 @@ internal class AsterPilotController(
             throw IllegalStateException("Synthetic pilot host binding was revoked.")
         }
         check(started && !closed) { "Synthetic pilot is not running." }
-        session?.expireAdmissions()
+        try {
+            val current = requireNotNull(session)
+            current.expireAdmissions()
+            ingress?.let { pilotIngress ->
+                val id = current.activeSessionId()
+                pilotIngress.retainNext()
+                pilotIngress.admitRetained(binding.host, id) {
+                    check(bindingActive() && current.activeSessionId() == id) {
+                        "Synthetic pilot host binding was revoked."
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            cleanupAfterFailure(failure)
+            throw failure
+        } catch (failure: LinkageError) {
+            cleanupAfterFailure(failure)
+            throw failure
+        }
     }
 
     /** Safe on a Binder/lifecycle thread. It never waits for native or host I/O. */

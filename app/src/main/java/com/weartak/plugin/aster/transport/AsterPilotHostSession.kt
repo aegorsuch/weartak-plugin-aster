@@ -19,7 +19,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 
 /**
- * Outbound adapter only. Its owner must verify the initialization caller/package/signature,
+ * Synthetic adapter. Its owner must verify the initialization caller/package/signature,
  * start the synthetic native peer, and serialize its worker before registering a route.
  */
 internal class AsterPilotHostSession(
@@ -32,6 +32,7 @@ internal class AsterPilotHostSession(
     private val callingUid: () -> Int = Binder::getCallingUid,
     private val clock: () -> Long = System::currentTimeMillis,
     private val bindingActive: () -> Boolean = { host.asBinder().isBinderAlive },
+    private val enableIngress: Boolean = false,
 ) {
     private val lock = Any()
     private var session: TransportSession? = null
@@ -40,6 +41,11 @@ internal class AsterPilotHostSession(
 
     val isActive: Boolean
         get() = synchronized(lock) { !closed && bindingActive() && session != null }
+
+    fun activeSessionId(): String = synchronized(lock) {
+        check(!closed && bindingActive()) { "Pilot session is inactive." }
+        requireNotNull(session) { "Pilot session is inactive." }.sessionId
+    }
 
     val callback = object : IPluginTransportCallbackV1.Stub() {
         override fun sendMessage(request: TransportSendRequestParcel?): TransportResultParcel =
@@ -126,9 +132,16 @@ internal class AsterPilotHostSession(
         ) { "Host transport is unavailable." }
         val kinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8)
             .filter { it in supported.outboundPayloadKinds }
+        val inboundKinds = if (enableIngress) {
+            listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8).also {
+                check(it.all { kind -> kind in supported.inboundPayloadKinds }) {
+                    "Host does not support both synthetic inbound payload kinds."
+                }
+            }
+        } else emptyList()
         val capabilities = TransportCapabilitiesParcel(
             outboundPayloadKinds = kinds,
-            inboundPayloadKinds = emptyList(),
+            inboundPayloadKinds = inboundKinds,
             channelIds = listOf("aster"),
             maxPayloadBytes = minOf(AsterPilotProtocol.MAX_HOST_PAYLOAD_BYTES, supported.maxPayloadBytes),
             maxPendingMessages = supported.maxPendingMessages,

@@ -54,9 +54,10 @@ internal class AsterPilotIngress(
     }
 
     @Synchronized
-    fun admitRetained(host: IPluginTransportHostV1, activeSessionId: String): Int {
+    fun admitRetained(host: IPluginTransportHostV1, activeSessionId: String, requireReady: () -> Unit): Int {
         requireWorker()
         require(TransportValidator.id(activeSessionId)) { "Invalid host transport session." }
+        requireReady()
         val binder = host.asBinder()
         if (hostBinder !== binder || sessionId != activeSessionId) {
             admitted.clear()
@@ -68,6 +69,7 @@ internal class AsterPilotIngress(
             check(entry.publisher == expectedPublisher) { "Retained pilot publisher differs from provisioning." }
             validateIdentity(entry.message)
             if (entry.eventId in admitted) continue
+            requireReady()
             val result = host.receiveMessage(activeSessionId, "aster", entry.message)
             check(result != null && result.code == TransportResultCode.ACCEPTED) {
                 "Host did not admit retained pilot Event (code=${result?.code}); durable copy retained."

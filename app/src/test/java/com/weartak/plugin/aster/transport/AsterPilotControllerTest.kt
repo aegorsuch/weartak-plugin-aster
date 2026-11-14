@@ -18,12 +18,16 @@ import com.weartak.plugin.sdk.transport.model.TransportMessageParcel
 import com.weartak.plugin.sdk.transport.model.TransportResultParcel
 import com.weartak.plugin.sdk.transport.model.TransportSendRequestParcel
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.nio.file.FileSystems
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -33,6 +37,77 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AsterPilotControllerTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun ingressNegotiatesAndRetainsBeforeAdmissionAndRevocationStopsFurtherCalls() {
+        assumeTrue("Pilot inbox needs POSIX filesystem support.", "posix" in FileSystems.getDefault().supportedFileAttributeViews())
+        val publisher = "a".repeat(64)
+        val message = TransportMessageParcel(
+            messageId = "inbound", payloadKind = TransportPayloadKind.CHAT_UTF8,
+            payload = "synthetic-only".toByteArray(), senderUid = "peer",
+            recipientUid = "local", senderCallsign = "Synthetic Peer",
+        )
+        val inbox = AsterPilotInbox(temporary.root.toPath().resolve("inbox"))
+        Harness { node -> AsterPilotIngress(node, inbox, publisher, "local", "peer") }.use { h ->
+            h.node.next = arrayOf(
+                "b".repeat(64).toByteArray(), publisher.toByteArray(),
+                AsterPilotProtocol.logicalKey(message.messageId), AsterPilotProtocol.encode(message),
+            )
+            h.host.beforeReceive = {
+                assertEquals(1, inbox.entries().size)
+                assertEquals(1, h.node.acknowledgments)
+            }
+            h.worker { h.controller.start(); h.controller.tick(); h.controller.tick() }
+            assertEquals(listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
+                h.host.registered!!.inboundPayloadKinds)
+            assertEquals(listOf("inbound"), h.host.received.map { it.messageId })
+            h.controller.revoke()
+            h.worker { assertThrows(IllegalStateException::class.java) { h.controller.tick() } }
+            assertEquals(1, h.host.received.size)
+            assertEquals(1, inbox.entries().size)
+            assertFalse(h.node.running)
+        }
+    }
+
+    @Test
+    fun missingInboundSupportFailsBeforeRegistrationAndStopsNode() {
+        assumeTrue("Pilot inbox needs POSIX filesystem support.", "posix" in FileSystems.getDefault().supportedFileAttributeViews())
+        val inbox = AsterPilotInbox(temporary.root.toPath().resolve("inbox"))
+        Harness { node -> AsterPilotIngress(node, inbox, "a".repeat(64), "local", "peer") }.use { h ->
+            h.host.supportInbound = false
+            h.worker { assertThrows(IllegalStateException::class.java) { h.controller.start() } }
+            assertFalse(h.node.running)
+            assertNull(h.host.registered)
+        }
+    }
+
+    @Test
+    fun revocationAfterNativeRetentionPreventsHostAdmissionAndStopsNode() {
+        assumeTrue("Pilot inbox needs POSIX filesystem support.", "posix" in FileSystems.getDefault().supportedFileAttributeViews())
+        val publisher = "a".repeat(64)
+        val inbox = AsterPilotInbox(temporary.root.toPath().resolve("inbox"))
+        val message = TransportMessageParcel(
+            messageId = "revoked", payloadKind = TransportPayloadKind.CHAT_UTF8,
+            payload = "synthetic-only".toByteArray(), senderUid = "peer",
+            recipientUid = "local", senderCallsign = "Synthetic Peer",
+        )
+        Harness { node -> AsterPilotIngress(node, inbox, publisher, "local", "peer") }.use { h ->
+            h.node.next = arrayOf(
+                "b".repeat(64).toByteArray(), publisher.toByteArray(),
+                AsterPilotProtocol.logicalKey(message.messageId), AsterPilotProtocol.encode(message),
+            )
+            h.node.afterAck = { h.controller.revoke() }
+            h.worker {
+                h.controller.start()
+                assertThrows(IllegalStateException::class.java) { h.controller.tick() }
+            }
+            assertEquals(1, inbox.entries().size)
+            assertTrue(h.host.received.isEmpty())
+            assertFalse(h.node.running)
+        }
+    }
+
     @Test
     fun nativeStartupPrecedesRegistrationAndPublicationOnlyReportsLocalSubmission() {
         Harness().use { h ->
@@ -203,7 +278,7 @@ class AsterPilotControllerTest {
     )
 
     @Suppress("DEPRECATION")
-    private class Harness : AutoCloseable {
+    private class Harness(ingress: ((Node) -> AsterPilotIngress)? = null) : AutoCloseable {
         val events = mutableListOf<String>()
         val node = Node(events)
         val host = Host(events, node)
@@ -228,7 +303,7 @@ class AsterPilotControllerTest {
                     putBinder(TransportContract.EXTRA_CONTROL, host)
                 },
             ), uid)!!
-            controller = AsterPilotController(binding, node, executor, "local", "peer", { uid }, { now })
+            controller = AsterPilotController(binding, node, executor, "local", "peer", { uid }, { now }, ingress?.invoke(node))
         }
 
         fun worker(action: () -> Unit) {
@@ -249,6 +324,9 @@ class AsterPilotControllerTest {
         var running = false
         var failStop = false
         var failPublish = false
+        var next: Array<ByteArray>? = null
+        var acknowledgments = 0
+        var afterAck: () -> Unit = {}
         val stopped = CountDownLatch(1)
         override fun start() {
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
@@ -261,8 +339,12 @@ class AsterPilotControllerTest {
             if (failPublish) throw IllegalStateException("Synthetic publication failure")
             return "a".repeat(64)
         }
-        override fun poll(): Array<ByteArray>? = throw AssertionError("No inbox was configured")
-        override fun acknowledge(eventId: String) = throw AssertionError("No inbox was configured")
+        override fun poll(): Array<ByteArray>? = next
+        override fun acknowledge(eventId: String) {
+            acknowledgments++
+            next = null
+            afterAck()
+        }
         override fun stop() {
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
             events.add("native-stop")
@@ -276,11 +358,18 @@ class AsterPilotControllerTest {
         var callback: IPluginTransportCallbackV1? = null
         var onRegister: () -> Unit = {}
         var failUnregister = false
+        var supportInbound = true
+        var registered: TransportCapabilitiesParcel? = null
+        var beforeReceive: () -> Unit = {}
+        val received = mutableListOf<TransportMessageParcel>()
         val deliveries = mutableListOf<TransportDeliveryParcel>()
         override fun getHostCapabilities(): TransportCapabilitiesParcel {
             check(node.running)
             return TransportCapabilitiesParcel(
                 outboundPayloadKinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
+                inboundPayloadKinds = if (supportInbound) {
+                    listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8)
+                } else emptyList(),
                 runtimeAvailable = true,
             )
         }
@@ -289,7 +378,7 @@ class AsterPilotControllerTest {
             callback: IPluginTransportCallbackV1?,
         ): TransportResultParcel {
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
-            assertTrue(capabilities!!.inboundPayloadKinds.isEmpty())
+            registered = requireNotNull(capabilities)
             events.add("host-register")
             this.callback = callback
             onRegister()
@@ -301,8 +390,13 @@ class AsterPilotControllerTest {
             if (failUnregister) throw RemoteException("Synthetic unregister failure")
             return TransportResultParcel(TransportResultCode.ACCEPTED)
         }
-        override fun receiveMessage(sessionId: String?, channelId: String?, message: TransportMessageParcel?) =
-            throw AssertionError("Inbound host qualification remains gated")
+        override fun receiveMessage(sessionId: String?, channelId: String?, message: TransportMessageParcel?): TransportResultParcel {
+            assertEquals("session", sessionId)
+            assertEquals("aster", channelId)
+            beforeReceive()
+            received.add(requireNotNull(message))
+            return TransportResultParcel(TransportResultCode.ACCEPTED)
+        }
         override fun reportDelivery(sessionId: String?, delivery: TransportDeliveryParcel?): TransportResultParcel {
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
             events.add("host-report")

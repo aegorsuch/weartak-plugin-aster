@@ -1473,8 +1473,11 @@ the pilot transport controller. No qualification APK was published or
 installed on a watch.
 
 Core's ingress checks also require each received payload kind to be negotiated
-as inbound. The existing pilot controller advertises outbound kinds only, so
-its session cannot yet deliver retained CoT/chat to Core. An emulator-only
+as inbound. The synthetic pilot controller can negotiate both inbound kinds
+when explicitly given a retained inbox; without one it remains outbound-only.
+Each worker tick retains and acknowledges at most one native Event, then attempts
+host admission of retained entries while the authenticated session remains active.
+Host admission does not authorize deleting the retained copies. An emulator-only
 debug probe separately registers inbound-only synthetic kinds with the actual
 authenticated host and attempts synthetic ingress. It does not activate the
 pilot controller or prove end-to-end Aster delivery. Execution against a newly
@@ -1482,8 +1485,21 @@ matching-signed qualification APK in private pipeline
 [1859005](https://git.tak.gov/weartak-plugins/weartak-plugin-aster/-/pipelines/1859005)
 reached the actual Core host on the offline ARM64-translating emulator. Core
 accepted registration but rejected the first synthetic chat with `UNSUPPORTED`
-(code 8); CoT was not attempted. The cause remains under investigation. This
-does not establish ingestion or watch readiness.
+(code 8); CoT was not attempted. After correcting the synthetic chat recipient
+to Core's `All Chat Rooms` broadcast, private pipeline
+[1859027](https://git.tak.gov/weartak-plugins/weartak-plugin-aster/-/pipelines/1859027)
+produced a matching-signed ARM64 qualification APK. On an emulator with no
+active network at the probe's readiness checks, Core accepted both synthetic
+chat and synthetic CoT submissions through the authenticated remote Binder;
+continuous egress isolation was not established. Instrumentation returned
+`ANDROID_ACTUAL_HOST_SYNTHETIC_INGRESS_OK` and code `-1`. This direct probe
+does not establish native peer delivery, durable host storage, or watch readiness.
+An independent local debug build using CI-verified x86_64 JNI exercised the
+controller and two synthetic peers on emulator loopback with a fake host,
+including inbox replay and revocation. The emulator initially had no default
+network but reported one afterward; the run is not qualified as fully offline.
+Real Core admission of native peer messages and safe binding of actual device
+identities remain unverified. The production service still activates no route.
 
 Protected qualification pipeline
 1858717 at merged source `7cafb56ee6055bb3c83ee960d29711aeab862362` produced
