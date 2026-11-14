@@ -1429,8 +1429,12 @@ The job waits for native, Android validation, host-contract and CI-contract
 checks. It verifies all three same-pipeline emulator APK hashes, signatures,
 package/version identities and native bytes before re-signing with existing
 protected signing inputs. It then verifies the exact pinned canonical core
-certificate, package/version, x86_64-only native bytes and Aster legal assets.
-Production Gradle signing/ABI packaging remains unchanged.
+certificate, package/version, exact ABI/native bytes and Aster legal assets.
+Existing synthetic emulator fixtures remain x86_64-only. The protected job
+additionally builds and signs a separate ARM64 Aster plugin APK, using the
+validated `build/jni/arm64-v8a` library. Its Gradle ABI override is restricted
+to the explicit `:app:assembleDebug` qualification task; production
+signing/ABI packaging remains unchanged.
 
 Outputs are isolated in `build/qualification-apks`, restricted to Maintainers
 and expire after seven days. Each APK has a SHA256 and JSON provenance recording
@@ -1439,7 +1443,8 @@ scope. No qualification output is published, installed on watches or advertised
 as operational. These APKs retain debug-only synthetic probes; matching signing
 does not establish actual-core integration, durable delivery or watch readiness.
 Execution still requires a separately qualified signed ARM64 core host artifact
-on authorized disposable emulator hardware. Pipeline 1858227 at source
+on authorized disposable emulator hardware. No ARM64 Aster APK has been
+produced or verified from this updated job yet. Pipeline 1858227 at source
 `37645477d5ce5513e6e7c253a953e5ff178bf06d` successfully produced and verified
 the three matching-certificate x86_64 emulator fixtures. Their private CI
 artifact expires after seven days; it was not published or installed. This

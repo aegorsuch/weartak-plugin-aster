@@ -11,7 +11,7 @@ import zipfile
 
 SIGNER = "1579b600cd84e619e76a91c2db6b031938c999bc2aad926b9a51ec2b166d348d"
 OUTPUT = Path("build/qualification-apks")
-LIBRARY = "lib/x86_64/libweartak_aster_spike.so"
+LIBRARY = "libweartak_aster_spike.so"
 
 
 class QualificationError(Exception):
@@ -73,15 +73,15 @@ def hashes(path):
     return records
 
 
-def verify_apk(apk, tools, identity, native_hash):
+def verify_apk(apk, tools, identity, native_hash, abi):
     certificates = run([str(tools / "apksigner"), "verify", "--print-certs", str(apk)])
     signers = re.findall(r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$", certificates, re.M)
     if [value.lower() for value in signers] != [SIGNER]:
         raise QualificationError("Qualification certificate differs from the pinned canonical core certificate.")
-    verify_payload(apk, tools, identity, native_hash)
+    verify_payload(apk, tools, identity, native_hash, abi)
 
 
-def verify_payload(apk, tools, identity, native_hash):
+def verify_payload(apk, tools, identity, native_hash, abi):
     badging = run([str(tools / "aapt2"), "dump", "badging", str(apk)])
     package = re.match(r"package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging)
     if package is None or package.groups() != identity:
@@ -91,9 +91,13 @@ def verify_payload(apk, tools, identity, native_hash):
         if native_hash is None:
             if libraries:
                 raise QualificationError("SDK-only host probe unexpectedly contains native libraries.")
-        elif {name.split("/")[1] for name in libraries} != {"x86_64"} or LIBRARY not in libraries:
-            raise QualificationError("Qualification fixture is not x86_64 emulator-only.")
-        elif hashlib.sha256(archive.read(LIBRARY)).hexdigest() != native_hash:
+        elif (
+            abi is None or
+            {name.split("/")[1] for name in libraries} != {abi} or
+            f"lib/{abi}/{LIBRARY}" not in libraries
+        ):
+            raise QualificationError("Qualification fixture contains an unexpected native ABI.")
+        elif hashlib.sha256(archive.read(f"lib/{abi}/{LIBRARY}")).hexdigest() != native_hash:
             raise QualificationError("Signing changed or substituted the validated native library.")
         if identity[0] == "com.weartak.plugin.aster":
             for name in ("assets/legal/LICENSE", "assets/legal/native-dependencies/inventory.json"):
@@ -103,35 +107,40 @@ def verify_payload(apk, tools, identity, native_hash):
 
 def package(root, tools, state, env):
     inputs = hashes(root / "build/emulator-apks.sha256")
-    native = hashes(root / "build/native-inputs.sha256").get("build/emulator-jni/x86_64/libweartak_aster_spike.so")
-    if native is None:
-        raise QualificationError("Missing validated emulator native checksum.")
+    qualification_inputs = hashes(root / "build/qualification-inputs.sha256")
+    inputs.update(qualification_inputs)
+    native = hashes(root / "build/native-inputs.sha256")
+    native_x86_64 = native.get("build/emulator-jni/x86_64/libweartak_aster_spike.so")
+    native_arm64 = native.get("build/jni/arm64-v8a/libweartak_aster_spike.so")
+    if native_x86_64 is None or native_arm64 is None:
+        raise QualificationError("Missing validated emulator or ARM64 native checksum.")
     iid = state["pipeline_iid"]
     specs = [
-        (f"WearTAK-Plugin-Aster-0.1.0-evaluation-p{iid}.apk",
+        (f"build/emulator-apks/WearTAK-Plugin-Aster-0.1.0-evaluation-p{iid}.apk",
          f"WearTAK-Plugin-Aster-0.1.0-evaluation-qualification-p{iid}.apk",
-         ("com.weartak.plugin.aster", iid, "0.1.0-evaluation"), native),
-        ("aster-pilot-peer.apk", f"aster-pilot-peer-qualification-p{iid}.apk",
-         ("com.weartak.aster.eval", "1", "0.1-evaluation"), native),
-        ("aster-sdk-host-probe.apk", f"aster-sdk-host-probe-qualification-p{iid}.apk",
-         ("com.weartak.plugin.aster.hosttest", "1", "0.1.0-test"), None),
+         ("com.weartak.plugin.aster", iid, "0.1.0-evaluation"), native_x86_64, "x86_64"),
+        (f"build/emulator-apks/aster-pilot-peer.apk", f"aster-pilot-peer-qualification-p{iid}.apk",
+         ("com.weartak.aster.eval", "1", "0.1-evaluation"), native_x86_64, "x86_64"),
+        (f"build/emulator-apks/aster-sdk-host-probe.apk", f"aster-sdk-host-probe-qualification-p{iid}.apk",
+         ("com.weartak.plugin.aster.hosttest", "1", "0.1.0-test"), None, None),
+        (f"build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-p{iid}.apk",
+         f"WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-qualification-p{iid}.apk",
+         ("com.weartak.plugin.aster", iid, "0.1.0-evaluation"), native_arm64, "arm64-v8a"),
     ]
     for name in ("WEARTAK_RELEASE_KEYSTORE_FILE", "RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD"):
         if not env.get(name):
             raise QualificationError(f"Missing protected signing input: {name}.")
-    for source_name, _, _, _ in specs:
-        relative = "build/emulator-apks/" + source_name
+    for relative, _, _, _, _ in specs:
         source = root / relative
         if source.is_symlink() or not source.is_file() or digest(source) != inputs.get(relative):
             raise QualificationError("Qualification input differs from validated pipeline artifact.")
-    for source_name, _, identity, native_hash in specs:
-        source = root / "build/emulator-apks" / source_name
+    for relative, _, identity, native_hash, abi in specs:
+        source = root / relative
         run([str(tools / "apksigner"), "verify", str(source)])
-        verify_payload(source, tools, identity, native_hash)
+        verify_payload(source, tools, identity, native_hash, abi)
     output = root / OUTPUT
     output.mkdir(parents=True, exist_ok=False)
-    for source_name, name, identity, native_hash in specs:
-        relative = "build/emulator-apks/" + source_name
+    for relative, name, identity, native_hash, abi in specs:
         source = root / relative
         apk = output / name
         run([
@@ -140,13 +149,13 @@ def package(root, tools, state, env):
             "--ks-pass", "env:RELEASE_STORE_PASSWORD", "--key-pass", "env:RELEASE_KEY_PASSWORD",
             "--v4-signing-enabled", "false", "--out", str(apk), str(source),
         ])
-        verify_apk(apk, tools, identity, native_hash)
+        verify_apk(apk, tools, identity, native_hash, abi)
         sha = digest(apk)
         (output / (name + ".sha256")).write_text(f"{sha}  {name}\n")
         (output / (name + ".provenance.json")).write_text(json.dumps({
             **state, "package": identity[0], "version_code": identity[1], "version_name": identity[2],
             "signer_sha256": SIGNER, "sha256": sha, "channel": "qualification",
-            "source_apk_sha256": inputs[relative], "abi": "x86_64" if native_hash else None,
+            "source_apk_sha256": inputs[relative], "abi": abi,
             "operational": False, "publication": False, "watch_installation": False,
         }, indent=2) + "\n")
     print("Verified matching-certificate emulator qualification APKs; not published or installed.")
