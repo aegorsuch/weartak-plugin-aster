@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <instrumentation
         android:name="com.weartak.plugin.aster.transport.AsterPilotInstrumentation"
         android:targetPackage="${applicationId}" />
