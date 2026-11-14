@@ -216,7 +216,7 @@ class AsterPilotInstrumentation : Instrumentation() {
             payloadKind = TransportPayloadKind.CHAT_UTF8,
             payload = ("\u20ac".repeat(1095) + "x").toByteArray(),
             senderUid = LOCAL_UID,
-            recipientUid = PEER_UID,
+            recipientUid = if (arguments.getString("broadcast") == "true") "All Chat Rooms" else PEER_UID,
             senderCallsign = "C".repeat(128),
             workspaceId = "W".repeat(128),
             externalId = "E".repeat(128),
@@ -247,9 +247,9 @@ class AsterPilotInstrumentation : Instrumentation() {
         )
         for ((name, frame) in frames) {
             val encoded = AsterPilotProtocol.encode(frame)
-            if (frame.payloadKind == TransportPayloadKind.CHAT_UTF8 &&
-                !(name == "inbound-chat" && arguments.getString("broadcast") == "true")
-            ) check(encoded.size == 4096)
+            if (frame.payloadKind == TransportPayloadKind.CHAT_UTF8 && arguments.getString("broadcast") != "true") {
+                check(encoded.size == 4096)
+            }
             Files.write(File(root, "$name.wat1").toPath(), encoded, CREATE_NEW)
             Files.write(File(root, "$name.id").toPath(), frame.messageId.toByteArray(), CREATE_NEW)
         }

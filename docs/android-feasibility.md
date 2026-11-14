@@ -1505,10 +1505,11 @@ The synthetic pilot accepts the exact Core broadcast recipient `All Chat Rooms`
 only for chat, while continuing to require the configured sender identity and
 authenticated mission publisher. Outbound broadcasts go to the configured
 pilot peer only; this does not implement group discovery or fanout. A local
-debug build with CI-verified x86_64 JNI exercised a broadcast chat from a
-synthetic peer through the retained inbox and an in-process fake host on an
-owned emulator. This is not actual-Core, continuous-isolation, or watch
-qualification; host acceptance still does not release the retained copy.
+debug build with CI-verified x86_64 JNI exchanged broadcast chat in both
+directions with a synthetic peer, including retained inbox admission to an
+in-process fake host on an owned emulator. This is not actual-Core,
+continuous-isolation, or watch qualification; host acceptance still does not
+release the retained copy.
 
 Protected qualification pipeline
 1858717 at merged source `7cafb56ee6055bb3c83ee960d29711aeab862362` produced
