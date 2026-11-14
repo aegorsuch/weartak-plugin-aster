@@ -181,7 +181,7 @@ class AsterPilotInstrumentation : Instrumentation() {
                     payloadKind = TransportPayloadKind.CHAT_UTF8,
                     payload = "synthetic emulator only".toByteArray(),
                     senderUid = "aster-synthetic-peer",
-                    recipientUid = "aster-synthetic-local",
+                    recipientUid = "All Chat Rooms",
                     senderCallsign = "Synthetic Peer",
                     sentAtEpochMillis = now.toEpochMilli(),
                 ),
@@ -197,7 +197,8 @@ class AsterPilotInstrumentation : Instrumentation() {
                 requireReady()
                 val result = host.receiveMessage(sessionId, "aster", message)
                 check(result?.code == TransportResultCode.ACCEPTED) {
-                    "Core rejected synthetic ingress (kind=${message.payloadKind}, code=${result?.code})."
+                    "Core rejected synthetic ingress " +
+                        "(kind=${message.payloadKind}, code=${result?.code}, detail=${result?.detail})."
                 }
             }
         } finally {
