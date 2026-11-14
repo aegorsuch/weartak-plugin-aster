@@ -27,6 +27,38 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [34])
 class AsterPilotHostSessionTest {
     @Test
+    fun broadcastChatRoutesOnlyToConfiguredPeerWithoutRelaxingIdentityChecks() {
+        val host = Host()
+        val queue = Queue()
+        val published = mutableListOf<ByteArray>()
+        val session = session(host, queue) { _, bytes -> published.add(bytes); "a".repeat(64) }
+        worker { session.register() }
+        val broadcast = request("broadcast").let {
+            it.copy(message = it.message.copy(recipientUid = "All Chat Rooms"))
+        }
+        assertEquals(
+            TransportResultCode.INVALID_REQUEST,
+            session.callback.sendMessage(broadcast.copy(message = broadcast.message.copy(senderUid = "impostor"))).code,
+        )
+        assertEquals(
+            TransportResultCode.INVALID_REQUEST,
+            session.callback.sendMessage(broadcast.copy(message = broadcast.message.copy(recipientUid = "all chat rooms"))).code,
+        )
+        assertEquals(
+            TransportResultCode.INVALID_REQUEST,
+            session.callback.sendMessage(broadcast.copy(message = broadcast.message.copy(
+                payloadKind = TransportPayloadKind.COT_XML_UTF8,
+                payload = "<event/>".toByteArray(),
+            ))).code,
+        )
+        assertTrue(queue.work.isEmpty())
+        assertEquals(TransportResultCode.ACCEPTED, session.callback.sendMessage(broadcast).code)
+        worker { queue.runAll() }
+        assertEquals("All Chat Rooms", AsterPilotProtocol.decode(published.single()).recipientUid)
+        worker { session.close() }
+    }
+
+    @Test
     fun ingressIsNegotiatedOnlyWhenEnabledAndRequiresBothKinds() {
         val host = Host()
         val session = AsterPilotHostSession(
