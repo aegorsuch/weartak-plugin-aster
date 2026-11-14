@@ -27,6 +27,32 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [34])
 class AsterPilotHostSessionTest {
     @Test
+    fun ingressIsNegotiatedOnlyWhenEnabledAndRequiresBothKinds() {
+        val host = Host()
+        val session = AsterPilotHostSession(
+            host, 42, "local", "peer", Queue(), { _, _ -> "a".repeat(64) },
+            callingUid = { 42 }, enableIngress = true,
+        )
+        worker { session.register() }
+        assertEquals(
+            listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
+            host.capabilities!!.inboundPayloadKinds,
+        )
+        assertEquals("session", session.activeSessionId())
+        session.revoke()
+        assertThrows(IllegalStateException::class.java) { session.activeSessionId() }
+        worker { session.close() }
+
+        val unsupported = Host().apply { inboundKinds = listOf(TransportPayloadKind.CHAT_UTF8) }
+        val rejected = AsterPilotHostSession(
+            unsupported, 42, "local", "peer", Queue(), { _, _ -> "a".repeat(64) },
+            callingUid = { 42 }, enableIngress = true,
+        )
+        worker { assertThrows(IllegalStateException::class.java) { rejected.register() } }
+        assertNull(unsupported.capabilities)
+    }
+
+    @Test
     fun oversizeRejectionDoesNotPoisonSameIdAndCommitIsNotADeviceReceipt() {
         val host = Host()
         val queue = Queue()
@@ -247,6 +273,7 @@ class AsterPilotHostSessionTest {
 
     private class Host : IPluginTransportHostV1.Stub() {
         var capabilities: TransportCapabilitiesParcel? = null
+        var inboundKinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8)
         val deliveries = mutableListOf<TransportDeliveryParcel>()
         var unregistrations = 0
         var failReport = false
@@ -254,7 +281,7 @@ class AsterPilotHostSessionTest {
         var onReport: () -> Unit = {}
         override fun getHostCapabilities() = TransportCapabilitiesParcel(
             outboundPayloadKinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
-            inboundPayloadKinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
+            inboundPayloadKinds = inboundKinds,
             runtimeAvailable = true,
         )
         override fun registerTransport(

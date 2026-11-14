@@ -273,7 +273,9 @@ class AsterPilotInstrumentation : Instrumentation() {
         val executor = Executors.newSingleThreadScheduledExecutor()
         fun <T> worker(action: () -> T): T = executor.submit(Callable { action() }).get(90, TimeUnit.SECONDS)
         var node = AsterPluginRuntime.pilotNode(context, bind, peer)
-        var controller = AsterPilotController(binding, node, executor, LOCAL_UID, PEER_UID)
+        val inbox = worker { AsterPilotInbox(File(root, "pilot-inbox").toPath()) }
+        var ingress = AsterPilotIngress(node, inbox, expectedPublisher, LOCAL_UID, PEER_UID)
+        var controller = AsterPilotController(binding, node, executor, LOCAL_UID, PEER_UID, ingress = ingress)
         try {
             worker { controller.startScheduled() }
             check(!File(root, "plugin-event-id").exists()) { "Disposable diagnostic receipt already exists." }
@@ -305,12 +307,10 @@ class AsterPilotInstrumentation : Instrumentation() {
                     host.deliveries.all { it.stage == TransportDeliveryStage.CHANNEL_SUBMITTED }
                 ) { "Native publication did not report only local submission." }
             }
-            val inbox = worker { AsterPilotInbox(File(root, "pilot-inbox").toPath()) }
-            val ingress = AsterPilotIngress(node, inbox, expectedPublisher, LOCAL_UID, PEER_UID)
             worker {
                 val deadline = SystemClock.elapsedRealtime() + 60000
                 while (inbox.entries().size < 2) {
-                    ingress.retainNext()
+                    controller.tick()
                     check(SystemClock.elapsedRealtime() < deadline) { "Android peer exchange timed out." }
                     Thread.sleep(100)
                 }
@@ -320,8 +320,9 @@ class AsterPilotInstrumentation : Instrumentation() {
                     expected.any { it.contentEquals(AsterPilotProtocol.encode(entry.message)) }
                 }) { "Retained Android envelopes differ from the peer fixtures." }
                 // This host is deliberately fake; its acceptance does not qualify WearTAK ingestion.
-                check(ingress.admitRetained(host, host.sessionId) == 2)
-                check(ingress.admitRetained(host, host.sessionId) == 0)
+                check(host.received == 2)
+                controller.tick()
+                check(host.received == 2)
                 controller.close()
             }
             val oldNode = node
@@ -333,7 +334,8 @@ class AsterPilotInstrumentation : Instrumentation() {
                     stopped.countDown()
                 }
             }
-            controller = AsterPilotController(binding, node, executor, LOCAL_UID, PEER_UID)
+            ingress = AsterPilotIngress(node, inbox, expectedPublisher, LOCAL_UID, PEER_UID)
+            controller = AsterPilotController(binding, node, executor, LOCAL_UID, PEER_UID, ingress = ingress)
             worker {
                 controller.startScheduled()
                 try {
@@ -343,8 +345,7 @@ class AsterPilotInstrumentation : Instrumentation() {
                     check(expected.message?.contains("does not own") == true)
                 }
                 check(node.poll() == null) { "Native acknowledgment did not survive restart." }
-                val reopened = AsterPilotIngress(node, inbox, expectedPublisher, LOCAL_UID, PEER_UID)
-                check(reopened.admitRetained(host, host.sessionId) == 2) { "Retained inbox did not replay after restart." }
+                controller.tick()
                 check(inbox.entries().size == 2 && host.received == 4) { "Host admission discarded durable copies." }
             }
             requireNotNull(host.callback).onSessionClosed(host.sessionId, TransportResultCode.INACTIVE_SESSION)
@@ -384,7 +385,8 @@ class AsterPilotInstrumentation : Instrumentation() {
             capabilities: TransportCapabilitiesParcel?,
             callback: IPluginTransportCallbackV1?,
         ): TransportResultParcel {
-            check(capabilities?.maxPayloadBytes == 3286 && capabilities.inboundPayloadKinds.isEmpty())
+            check(capabilities?.maxPayloadBytes == 3286 &&
+                capabilities.inboundPayloadKinds == listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8))
             this.callback = callback
             sessionId = "android-pilot-${++registrations}"
             return TransportResultParcel(TransportResultCode.ACCEPTED, sessionId)

@@ -45,12 +45,12 @@ class AsterPilotIngressTest {
         worker {
             assertTrue(ingress.retainNext())
             assertFalse(ingress.retainNext())
-            assertEquals(1, ingress.admitRetained(host, "session-one"))
-            assertEquals(0, ingress.admitRetained(host, "session-one"))
-            assertEquals(1, ingress.admitRetained(host, "session-two"))
+            assertEquals(1, ingress.admitRetained(host, "session-one") {})
+            assertEquals(0, ingress.admitRetained(host, "session-one") {})
+            assertEquals(1, ingress.admitRetained(host, "session-two") {})
             val reopened = AsterPilotInbox(temporary.root.toPath().resolve("inbox"))
             val restarted = AsterPilotIngress(Source(null), reopened, publisher, "local", "peer")
-            assertEquals(1, restarted.admitRetained(host, "session-two"))
+            assertEquals(1, restarted.admitRetained(host, "session-two") {})
         }
         assertEquals(1, source.acknowledgments)
         assertEquals(3, host.received.size)
@@ -64,11 +64,29 @@ class AsterPilotIngressTest {
         val host = Host().apply { code = TransportResultCode.DUPLICATE }
         worker {
             ingress.retainNext()
-            assertThrows(IllegalStateException::class.java) { ingress.admitRetained(host, "session") }
+            assertThrows(IllegalStateException::class.java) { ingress.admitRetained(host, "session") {} }
             assertEquals(1, inbox.entries().size)
             host.code = TransportResultCode.ACCEPTED
-            assertEquals(1, ingress.admitRetained(host, "session"))
+            assertEquals(1, ingress.admitRetained(host, "session") {})
         }
+    }
+
+    @Test
+    fun revokedSessionStopsBeforeNextHostAdmissionAndRetainsBothEvents() {
+        val inbox = inbox()
+        val first = message("one")
+        val second = message("two")
+        inbox.retain(eventId, publisher, key(first), AsterMessageCodec.encode(first))
+        inbox.retain("c".repeat(64), publisher, key(second), AsterMessageCodec.encode(second))
+        val ingress = AsterPilotIngress(Source(null), inbox, publisher, "local", "peer")
+        val host = Host()
+        worker {
+            assertThrows(IllegalStateException::class.java) {
+                ingress.admitRetained(host, "session") { check(host.received.isEmpty()) }
+            }
+        }
+        assertEquals(1, host.received.size)
+        assertEquals(2, inbox.entries().size)
     }
 
     @Test
