@@ -1445,6 +1445,16 @@ the three matching-certificate x86_64 emulator fixtures. Their private CI
 artifact expires after seven days; it was not published or installed. This
 does not qualify an ARM64 core build or actual-core transport.
 
+The matching-certificate Aster plugin and SDK host probe from that artifact
+also passed the real cross-UID Binder authentication/lifecycle instrumentation
+on a fresh API 36 x86_64 Wear OS emulator. The probe verified distinct Android
+UIDs, remote Binder, valid initialization, rejection of mismatched UID/package/
+plugin/version/control inputs, reset/start/stop/shutdown lifecycle, and that
+authentication alone does not call the transport host. It did not activate a
+route, send CoT/chat, or exercise WearTAK core ingestion. Evidence and APK
+hashes are retained in the session qualification artifacts; the emulator was
+stopped. Physical watches were not touched.
+
 ### First real Android pilot execution: publication storage bound
 
 Canonical pipeline 1855735 at
