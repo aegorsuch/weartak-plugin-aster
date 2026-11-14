@@ -82,7 +82,7 @@ internal class AsterPilotIngress(
 
     private fun validateIdentity(message: TransportMessageParcel) {
         require(message.senderUid == peerTakUid) { "Transport sender differs from the configured mission peer." }
-        require(message.recipientUid == null || message.recipientUid == localTakUid) {
+        require(AsterPilotProtocol.targetsNode(message, localTakUid)) {
             "Transport recipient differs from this configured synthetic node."
         }
     }

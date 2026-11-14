@@ -61,11 +61,11 @@ internal class AsterPilotHostSession(
                     TransportResultCode.INVALID_REQUEST, "Missing transport request.",
                 )
                 val message = request.message
-                if (message.senderUid != localTakUid ||
-                    (message.recipientUid != null && message.recipientUid != peerTakUid)
-                ) return@synchronized error(
-                    TransportResultCode.INVALID_REQUEST, "Message differs from the configured synthetic TAK identities.",
-                )
+                if (message.senderUid != localTakUid || !AsterPilotProtocol.targetsNode(message, peerTakUid)) {
+                    return@synchronized error(
+                        TransportResultCode.INVALID_REQUEST, "Message differs from the configured synthetic TAK identities.",
+                    )
+                }
                 val envelope = try {
                     AsterPilotProtocol.encode(message)
                 } catch (failure: IllegalArgumentException) {

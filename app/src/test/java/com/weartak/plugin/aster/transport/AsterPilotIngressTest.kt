@@ -34,6 +34,45 @@ class AsterPilotIngressTest {
     private val eventId = "b".repeat(64)
 
     @Test
+    fun broadcastChatRetainsAndAdmitsOnlyAuthenticatedPeerWithoutChangingAckSemantics() {
+        val inbox = inbox()
+        val broadcast = message("broadcast").copy(recipientUid = "All Chat Rooms")
+        val source = Source(item(eventId, broadcast)) {
+            assertEquals(eventId, inbox.entries().single().eventId)
+        }
+        val ingress = AsterPilotIngress(source, inbox, publisher, "local", "peer")
+        val host = Host()
+        worker {
+            assertTrue(ingress.retainNext())
+            assertEquals(1, ingress.admitRetained(host, "session") {})
+        }
+        assertEquals(1, source.acknowledgments)
+        assertEquals("All Chat Rooms", host.received.single().recipientUid)
+        assertEquals(1, inbox.entries().size)
+    }
+
+    @Test
+    fun broadcastDoesNotBypassSenderOrPermitOtherKindsAndSpellings() {
+        val inbox = inbox()
+        val rejected = listOf(
+            message("wrong-sender").copy(senderUid = "impostor", recipientUid = "All Chat Rooms"),
+            message("wrong-case").copy(recipientUid = "all chat rooms"),
+            message("wrong-kind").copy(
+                payloadKind = TransportPayloadKind.COT_XML_UTF8,
+                payload = "<event/>".toByteArray(),
+                recipientUid = "All Chat Rooms",
+            ),
+        )
+        for (message in rejected) {
+            val source = Source(item(eventId, message))
+            val ingress = AsterPilotIngress(source, inbox, publisher, "local", "peer")
+            worker { assertThrows(IllegalArgumentException::class.java) { ingress.retainNext() } }
+            assertEquals(0, source.acknowledgments)
+        }
+        assertTrue(inbox.entries().isEmpty())
+    }
+
+    @Test
     fun durableCopyPrecedesNativeAckAndReplaysAcrossHostAndPluginRestarts() {
         val inbox = inbox()
         val message = message("one")

@@ -1,6 +1,7 @@
 package com.weartak.plugin.aster.transport
 
 import com.weartak.plugin.sdk.transport.TransportContract
+import com.weartak.plugin.sdk.transport.TransportPayloadKind
 import com.weartak.plugin.sdk.transport.model.TransportMessageParcel
 import java.security.MessageDigest
 
@@ -9,6 +10,11 @@ internal object AsterPilotProtocol {
     const val MAX_ENVELOPE_BYTES = 4096
     const val MAX_HOST_PAYLOAD_BYTES = MAX_ENVELOPE_BYTES -
         (AsterMessageCodec.MAX_ENVELOPE_BYTES - TransportContract.MAX_PAYLOAD_BYTES)
+
+    fun targetsNode(message: TransportMessageParcel, nodeUid: String): Boolean =
+        message.recipientUid == null ||
+            message.recipientUid == nodeUid ||
+            (message.payloadKind == TransportPayloadKind.CHAT_UTF8 && message.recipientUid == "All Chat Rooms")
 
     fun logicalKey(messageId: String): ByteArray =
         "weartak-transport/".toByteArray(Charsets.UTF_8) +
