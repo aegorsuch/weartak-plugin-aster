@@ -5,6 +5,14 @@ plugins {
 
 val bindPluginPermission = providers.gradleProperty("asterBindPluginPermission")
     .orElse("com.weartak.plugin.permission.BIND_PLUGIN")
+val qualificationAbi = providers.gradleProperty("asterQualificationAbi").orNull
+if (qualificationAbi != null && (
+        qualificationAbi != "arm64-v8a" ||
+            gradle.startParameter.taskNames != listOf(":app:assembleDebug")
+        )
+) {
+    error("asterQualificationAbi is restricted to arm64-v8a for :app:assembleDebug.")
+}
 
 android {
     namespace = "com.weartak.plugin.aster"
@@ -17,6 +25,11 @@ android {
         versionCode = providers.environmentVariable("CI_PIPELINE_IID").orElse("1").get().toInt()
         versionName = "0.1.0-evaluation"
         manifestPlaceholders["bindPluginPermission"] = bindPluginPermission.get()
+        if (qualificationAbi != null) {
+            ndk {
+                abiFilters.add(qualificationAbi)
+            }
+        }
     }
 
     buildFeatures {

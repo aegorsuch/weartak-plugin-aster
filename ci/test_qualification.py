@@ -72,11 +72,11 @@ class QualificationTest(unittest.TestCase):
         ):
             with patch.object(qualification, "run", return_value=certificates):
                 with self.assertRaises(qualification.QualificationError):
-                    qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash)
+                    qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash, "x86_64")
 
-    def test_package_native_payload_and_emulator_abi_must_match(self):
+    def test_package_native_payload_and_abi_must_match(self):
         with patch.object(qualification, "run", side_effect=[self.certificates, self.badging]):
-            qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash)
+            qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash, "x86_64")
         for identity, native_hash in (
             (("wrong.package", "5", "0.1.0-evaluation"), self.native_hash),
             (self.identity, "0" * 64),
@@ -84,22 +84,24 @@ class QualificationTest(unittest.TestCase):
         ):
             with patch.object(qualification, "run", side_effect=[self.certificates, self.badging]):
                 with self.assertRaises(qualification.QualificationError):
-                    qualification.verify_apk(self.apk, Path("tools"), identity, native_hash)
-        self.write_apk(self.apk, abi="arm64-v8a")
+                    qualification.verify_apk(self.apk, Path("tools"), identity, native_hash, "x86_64")
         with patch.object(qualification, "run", side_effect=[self.certificates, self.badging]):
             with self.assertRaises(qualification.QualificationError):
-                qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash)
+                qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash, "arm64-v8a")
+        self.write_apk(self.apk, abi="arm64-v8a")
+        with patch.object(qualification, "run", side_effect=[self.certificates, self.badging]):
+            qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash, "arm64-v8a")
 
     def test_metadata_uses_aapt2_for_package_identity(self):
         with patch.object(qualification, "run", return_value=self.badging) as tool:
-            qualification.verify_payload(self.apk, Path("tools"), self.identity, self.native_hash)
+            qualification.verify_payload(self.apk, Path("tools"), self.identity, self.native_hash, "x86_64")
         command = tool.call_args.args[0]
         self.assertEqual(["dump", "badging", str(self.apk)], command[1:])
         self.assertTrue(command[0].endswith("aapt2"))
 
     def prepare_inputs(self):
         directory = self.root / "build/emulator-apks"
-        directory.mkdir(parents=True)
+        directory.mkdir(parents=True, exist_ok=True)
         names = ("WearTAK-Plugin-Aster-0.1.0-evaluation-p5.apk", "aster-pilot-peer.apk", "aster-sdk-host-probe.apk")
         records = []
         for name in names:
@@ -107,14 +109,42 @@ class QualificationTest(unittest.TestCase):
             self.write_apk(path, native=name != "aster-sdk-host-probe.apk")
             records.append(f"{qualification.digest(path)}  build/emulator-apks/{name}\n")
         (self.root / "build/emulator-apks.sha256").write_text("".join(records))
+        arm_directory = self.root / "build/qualification-inputs"
+        arm_directory.mkdir(exist_ok=True)
+        arm_name = "WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-p5.apk"
+        arm_apk = arm_directory / arm_name
+        self.write_apk(arm_apk, abi="arm64-v8a")
+        (self.root / "build/qualification-inputs.sha256").write_text(
+            f"{qualification.digest(arm_apk)}  build/qualification-inputs/{arm_name}\n",
+        )
         (self.root / "build/native-inputs.sha256").write_text(
-            f"{self.native_hash}  build/emulator-jni/x86_64/libweartak_aster_spike.so\n",
+            f"{self.native_hash}  build/emulator-jni/x86_64/libweartak_aster_spike.so\n"
+            f"{self.native_hash}  build/jni/arm64-v8a/libweartak_aster_spike.so\n",
         )
         return directory
 
     def test_modified_input_fails_before_any_signing(self):
         directory = self.prepare_inputs()
         (directory / "aster-sdk-host-probe.apk").write_bytes(b"substitution")
+        with patch.object(qualification, "run") as tools:
+            with self.assertRaises(qualification.QualificationError):
+                qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)
+            tools.assert_not_called()
+
+    def test_arm64_input_and_native_hash_are_required_before_signing(self):
+        self.prepare_inputs()
+        arm_apk = self.root / "build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-p5.apk"
+        arm_apk.write_bytes(b"substitution")
+        with patch.object(qualification, "run") as tools:
+            with self.assertRaises(qualification.QualificationError):
+                qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)
+            tools.assert_not_called()
+
+        self.prepare_inputs()
+        native_manifest = self.root / "build/native-inputs.sha256"
+        native_manifest.write_text(
+            f"{self.native_hash}  build/emulator-jni/x86_64/libweartak_aster_spike.so\n",
+        )
         with patch.object(qualification, "run") as tools:
             with self.assertRaises(qualification.QualificationError):
                 qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)
@@ -151,7 +181,7 @@ class QualificationTest(unittest.TestCase):
         with patch.object(qualification, "run", side_effect=fake_tool), patch("builtins.print"):
             qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)
         outputs = list((self.root / qualification.OUTPUT).glob("*.apk"))
-        self.assertEqual(3, len(outputs))
+        self.assertEqual(4, len(outputs))
         for apk in outputs:
             record = json.loads(apk.with_name(apk.name + ".provenance.json").read_text())
             self.assertEqual(qualification.digest(apk), record["sha256"])
@@ -159,6 +189,8 @@ class QualificationTest(unittest.TestCase):
             self.assertFalse(record["publication"])
             self.assertFalse(record["operational"])
             self.assertFalse(record["watch_installation"])
+            if "arm64-" in apk.name:
+                self.assertEqual("arm64-v8a", record["abi"])
 
 
 if __name__ == "__main__":
