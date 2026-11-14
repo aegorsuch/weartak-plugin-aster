@@ -2,12 +2,23 @@ package com.weartak.plugin.aster.transport
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.net.ConnectivityManager
+import android.os.Binder
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.os.SystemClock
 import com.weartak.plugin.aster.service.AsterPluginRuntime
+import com.weartak.plugin.aster.service.AsterWearTakPluginBinder
+import com.weartak.plugin.aster.service.AsterWearTakPluginService
 import com.weartak.plugin.aster.spike.AsterProbe
+import com.weartak.plugin.sdk.WearTakPluginContract
 import com.weartak.plugin.sdk.model.PluginInitParcel
+import com.weartak.plugin.sdk.model.PluginLifecycleState
 import com.weartak.plugin.sdk.transport.TransportContract
 import com.weartak.plugin.sdk.transport.TransportDeliveryStage
 import com.weartak.plugin.sdk.transport.TransportPayloadKind
@@ -23,12 +34,13 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Emulator-only, fake-host qualification harness. Never included in release APKs. */
+/** Emulator-only qualification harness. Never included in release APKs. */
 class AsterPilotInstrumentation : Instrumentation() {
     private lateinit var arguments: Bundle
 
@@ -41,6 +53,12 @@ class AsterPilotInstrumentation : Instrumentation() {
         val result = Bundle()
         try {
             check(Build.HARDWARE in setOf("ranchu", "goldfish")) { "Pilot instrumentation requires a disposable emulator." }
+            if (arguments.getString("stage") == "actual-host-ingress") {
+                actualHostIngress()
+                result.putString("result", "ANDROID_ACTUAL_HOST_SYNTHETIC_INGRESS_OK")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             val root = File(targetContext.filesDir, "aster-evaluation")
             check(root.isDirectory) { "Disposable app-private fixture directory missing." }
             when (arguments.getString("stage")) {
@@ -68,6 +86,125 @@ class AsterPilotInstrumentation : Instrumentation() {
         } catch (failure: LinkageError) {
             result.putString("error", failure.stackTraceToString())
             finish(Activity.RESULT_CANCELED, result)
+        }
+    }
+
+    private fun actualHostIngress() {
+        val context = targetContext.applicationContext
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        check(connectivity.activeNetwork == null) { "Actual-host probe requires an offline emulator." }
+        val connected = CountDownLatch(1)
+        var plugin: AsterWearTakPluginBinder? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                plugin = binder as? AsterWearTakPluginBinder
+                connected.countDown()
+            }
+            override fun onServiceDisconnected(name: ComponentName) = Unit
+        }
+        val intent = Intent(context, AsterWearTakPluginService::class.java).apply {
+            action = WearTakPluginContract.ACTION_PLUGIN_SERVICE
+        }
+        check(context.bindService(intent, connection, Context.BIND_AUTO_CREATE)) {
+            "Could not bind the local plugin service."
+        }
+        try {
+            check(connected.await(30, TimeUnit.SECONDS)) { "Plugin service binding timed out." }
+            val binder = requireNotNull(plugin) { "Plugin service was not local." }
+            val deadline = SystemClock.elapsedRealtime() + 30000
+            var binding = binder.activeTransportBinding()
+            while (binding == null || binder.status.state != PluginLifecycleState.RUNNING) {
+                check(SystemClock.elapsedRealtime() < deadline) { "Core transport initialization timed out." }
+                Thread.sleep(100)
+                binding = binder.activeTransportBinding()
+            }
+            val lease = requireNotNull(binding)
+            check(lease.packageName == "com.aitech.weartak_civ" && lease.isActive) {
+                "The authenticated binding is not the expected Core host."
+            }
+            check(lease.host.asBinder() !is Binder) { "Core host must be a remote Binder." }
+            val worker = Executors.newSingleThreadExecutor()
+            try {
+                worker.submit(Callable {
+                    submitSyntheticIngress(lease.host) {
+                        check(connectivity.activeNetwork == null && lease.isActive) {
+                            "Offline host binding is unavailable."
+                        }
+                    }
+                }).get(60, TimeUnit.SECONDS)
+            } finally {
+                worker.shutdownNow()
+            }
+        } finally {
+            context.unbindService(connection)
+        }
+    }
+
+    internal fun submitSyntheticIngress(host: IPluginTransportHostV1, requireReady: () -> Unit) {
+        requireReady()
+        val kinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8)
+        val supported = requireNotNull(host.hostCapabilities)
+        check(supported.runtimeAvailable && kinds.all { it in supported.inboundPayloadKinds }) {
+            "Core does not offer both synthetic ingress kinds."
+        }
+        requireReady()
+        val capabilities = TransportCapabilitiesParcel(
+            outboundPayloadKinds = emptyList(),
+            inboundPayloadKinds = kinds,
+            channelIds = listOf("aster"),
+            maxPayloadBytes = minOf(AsterPilotProtocol.MAX_HOST_PAYLOAD_BYTES, supported.maxPayloadBytes),
+            maxPendingMessages = supported.maxPendingMessages,
+            runtimeAvailable = true,
+        )
+        val callback = object : IPluginTransportCallbackV1.Stub() {
+            override fun sendMessage(request: TransportSendRequestParcel?) =
+                TransportResultParcel(TransportResultCode.UNSUPPORTED)
+            override fun cancelMessage(sessionId: String?, messageId: String?) =
+                TransportResultParcel(TransportResultCode.UNSUPPORTED)
+            override fun onSessionClosed(sessionId: String?, reason: Int) = Unit
+        }
+        val registration = host.registerTransport(capabilities, callback)
+        check(registration != null && registration.code == TransportResultCode.ACCEPTED &&
+            !registration.sessionId.isNullOrBlank()
+        ) { "Core rejected synthetic ingress registration (code=${registration?.code})." }
+        val sessionId = requireNotNull(registration.sessionId)
+        try {
+            val now = Instant.now()
+            val id = UUID.randomUUID().toString()
+            val cot = "<event version=\"2.0\" uid=\"aster-synthetic-$id\" type=\"a-f-G-U-C\" " +
+                "time=\"$now\" start=\"$now\" stale=\"${now.plusSeconds(3600)}\" how=\"m-g\">" +
+                "<point lat=\"0\" lon=\"0\" hae=\"0\" ce=\"9999999\" le=\"9999999\"/>" +
+                "<detail><remarks>synthetic emulator only</remarks></detail></event>"
+            val messages = listOf(
+                TransportMessageParcel(
+                    messageId = "aster-chat-$id",
+                    payloadKind = TransportPayloadKind.CHAT_UTF8,
+                    payload = "synthetic emulator only".toByteArray(),
+                    senderUid = "aster-synthetic-peer",
+                    recipientUid = "aster-synthetic-local",
+                    senderCallsign = "Synthetic Peer",
+                    sentAtEpochMillis = now.toEpochMilli(),
+                ),
+                TransportMessageParcel(
+                    messageId = "aster-cot-$id",
+                    payloadKind = TransportPayloadKind.COT_XML_UTF8,
+                    payload = cot.toByteArray(),
+                    senderUid = "aster-synthetic-peer",
+                    sentAtEpochMillis = now.toEpochMilli(),
+                ),
+            )
+            for (message in messages) {
+                requireReady()
+                val result = host.receiveMessage(sessionId, "aster", message)
+                check(result?.code == TransportResultCode.ACCEPTED) {
+                    "Core rejected synthetic ingress (kind=${message.payloadKind}, code=${result?.code})."
+                }
+            }
+        } finally {
+            val result = host.unregisterTransport(sessionId)
+            check(result?.code == TransportResultCode.ACCEPTED ||
+                result?.code == TransportResultCode.INACTIVE_SESSION
+            ) { "Core did not unregister synthetic ingress." }
         }
     }
 

@@ -102,6 +102,8 @@ class AsterHostLifecycleTest {
 
     @Suppress("DEPRECATION")
     private fun assertTransportLeases(service: AsterWearTakPluginService, plugin: IWearTakPlugin) {
+        val localBinder = plugin as AsterWearTakPluginBinder
+        assertEquals(null, localBinder.activeTransportBinding())
         val context = RuntimeEnvironment.getApplication()
         val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
         info.signatures = arrayOf(Signature("abcd"))
@@ -126,12 +128,14 @@ class AsterHostLifecycleTest {
         plugin.initializePluginV3(init(first), null, null, null)
         assertEquals(PluginLifecycleState.READY, plugin.status.state)
         assertEquals(1, first.links)
+        assertTrue(localBinder.activeTransportBinding()!!.isActive)
         val second = LeaseBinder()
         plugin.initializePluginV3(init(second), null, null, null)
         assertEquals(1, first.unlinks)
         assertEquals(1, second.links)
         service.onUnbind(intent)
         assertEquals(1, second.unlinks)
+        assertEquals(null, localBinder.activeTransportBinding())
         val unbound = LeaseBinder()
         assertThrows(IllegalStateException::class.java) {
             plugin.initializePluginV3(init(unbound), null, null, null)

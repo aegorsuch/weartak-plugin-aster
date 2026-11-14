@@ -1443,7 +1443,44 @@ scope. No qualification output is published, installed on watches or advertised
 as operational. These APKs retain debug-only synthetic probes; matching signing
 does not establish actual-core integration, durable delivery or watch readiness.
 Execution still requires a separately qualified signed ARM64 core host artifact
-on authorized disposable emulator hardware. Protected qualification pipeline
+on compatible, authorized disposable emulator hardware. Core protected
+pipeline 1858806, job 7914116, produced an ARM64-only qualification APK at
+source `a169b7fd6c96ac7390d06b30ee597db9501b9b1d`, with SHA256
+`51e7707a3f7681e31606f520197e9af638eafa8a8a9aa732c94d96ea73ad11df`.
+The Core and Aster APK signatures were independently verified against the
+same pinned certificate. The Core artifact is developer-only and expires
+2026-11-21; it was not published or installed. The earlier ARM64 Wear OS
+guest attempt on this Windows x86_64 host failed because QEMU2 does not support
+that guest architecture. However, the x86_64 Wear OS 6 emulator provides an
+ARM64 native bridge. An ARM64 shell probe loaded all eight Core native
+libraries and Aster JNI with `dlopen(RTLD_NOW)`; the ONNX dependency was kept
+open before loading its JNI library. This does not test JNI initialization,
+app behavior or actual-host transport.
+
+On a fresh session-owned API-36 x86_64 Wear emulator with networking disabled,
+normal installation selected `arm64-v8a` for both signed APKs. The actual
+Core app discovered, bound and initialized Aster across distinct Android UIDs;
+its status advanced through `READY` to `RUNNING`. Android reported a remote
+Binder proxy and granted the signature-protected bind permission. This verifies
+actual-Core discovery and lifecycle under native translation. Separately, the
+signed Aster APK's debug instrumentation ran its ARM64 JNI identity operation
+with the same pipeline's public synthetic bundle on that offline emulator.
+An initial attempt rejected the bundle's overly permissive file mode; setting
+the app-private file to owner-only allowed the probe to complete. This does
+not verify actual transport registration, Core JNI operations, CoT/chat
+ingestion or watch readiness. The evaluation service still does not start
+the pilot transport controller. No qualification APK was published or
+installed on a watch.
+
+Core's ingress checks also require each received payload kind to be negotiated
+as inbound. The existing pilot controller advertises outbound kinds only, so
+its session cannot yet deliver retained CoT/chat to Core. An emulator-only
+debug probe separately registers inbound-only synthetic kinds with the actual
+authenticated host and attempts synthetic ingress. It does not activate the
+pilot controller or prove end-to-end Aster delivery. Execution against a newly
+matching-signed qualification APK remains pending.
+
+Protected qualification pipeline
 1858717 at merged source `7cafb56ee6055bb3c83ee960d29711aeab862362` produced
 four matching-certificate fixtures, including ARM64 Aster. Independent checks
 verified package/version, signer, single-ABI contents, JNI bytes and provenance.

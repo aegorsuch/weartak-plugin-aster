@@ -134,6 +134,11 @@ class AsterWearTakPluginBinder(
         }
     }
 
+    internal fun activeTransportBinding(): AsterTransportHostBinding? =
+        synchronized(transportLock) {
+            transportHost?.takeIf { transportAttached && it.isActive }
+        }
+
     internal fun detachHost() {
         synchronized(transportLock) {
             transportAttached = false
