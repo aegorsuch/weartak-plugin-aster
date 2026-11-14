@@ -41,7 +41,13 @@ Binder calls and local Event persistence, not remote delivery or the real
 WearTAK host. See the report for the exact emulator evidence and remaining
 gates.
 
-## Notes
+## Developer Notes
+
+### Changelog
+
+Version 0.1.0-evaluation remains evaluation-only and is not production-ready.
+
+- p64: Added exact All Chat Rooms broadcast routing for configured synthetic peers, with fake-host and loopback qualification; not production-ready.
 
 The project follows the WearTAK plugin template's Gradle, SDK AAR, service
 action, and signature-protected Binder conventions. SDK AAR provenance and

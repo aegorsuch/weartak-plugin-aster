@@ -1627,3 +1627,22 @@ qualification of this new stage remains pending.
 This is a minimal SDK test host, not WearTAK core. It does not qualify core
 CoT/chat ingestion, an untrusted signer bypass, host-process death, production
 provisioning or either watch. The service still advertises no route.
+
+### Canonical broadcast and release follow-up
+
+Canonical pipeline 1859116 built source
+`4aab159b3ce5290972f858f545374f196a00f6c1`. Its native and Android artifacts
+passed the synthetic broadcast exchange on a fresh owned API 36 x86_64
+emulator, including scheduled lifecycle, retained inbox and replay checks.
+The separate SDK probe also passed cross-UID Binder authentication. The
+exchange used an in-process fake host, not WearTAK core. The emulator was
+stopped. This does not establish continuously isolated actual-core ingress,
+durable recipient delivery, production provisioning or watch readiness.
+
+Merged main commit `23eef6c4cba67d58dc2edccaac8f0ab49dd78482` has the same
+source tree as the tested commit. Its pipeline 1859127 produced signed
+evaluation APK p64, with SHA-256
+`7ff4bd85fe51fa3597ffcc9c4e3c08e46c7b9fb8625941c2e773c8d515ccfd08`.
+The TAK.gov artifact and GitHub mirror matched; the package, version,
+signature and ARM ABIs were checked. This is an evaluation release, not an
+operational artifact or authorization to install it on a watch.
