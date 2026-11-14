@@ -1443,8 +1443,17 @@ scope. No qualification output is published, installed on watches or advertised
 as operational. These APKs retain debug-only synthetic probes; matching signing
 does not establish actual-core integration, durable delivery or watch readiness.
 Execution still requires a separately qualified signed ARM64 core host artifact
-on authorized disposable emulator hardware. No ARM64 Aster APK has been
-produced or verified from this updated job yet. Pipeline 1858227 at source
+on authorized disposable emulator hardware. Protected qualification pipeline
+1858717 at merged source `7cafb56ee6055bb3c83ee960d29711aeab862362` produced
+four matching-certificate fixtures, including ARM64 Aster. Independent checks
+verified package/version, signer, single-ABI contents, JNI bytes and provenance.
+The ARM64 plugin SHA256 is
+`37eae81c084b8aa02b23d90aeb8e54f28438f4917145b8daa49c44725fe37a10`; its
+packaged JNI SHA256 is
+`d511041e332a3e757b7d4d35f93fc0308fa190750284b802d1e64bb11816318a`.
+Job 7913528's Maintainer-only artifact expires `2026-11-21T04:50:12Z`; it was
+not published or installed. This still does not qualify actual-core transport.
+Pipeline 1858227 at source
 `37645477d5ce5513e6e7c253a953e5ff178bf06d` successfully produced and verified
 the three matching-certificate x86_64 emulator fixtures. Their private CI
 artifact expires after seven days; it was not published or installed. This
