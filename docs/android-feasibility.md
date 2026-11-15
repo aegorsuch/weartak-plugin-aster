@@ -1665,3 +1665,10 @@ a requery of the current control, not supply an identity itself.
 This is not a peer roster, secure provisioning, active route or proof of
 actual-core delivery. Local unit tests exercise the consumer with fake Binder
 controls; actual-core and watch qualification remain pending.
+
+The debug-only `actual-host-identity` emulator stage waits for a verified
+remote Core binding and a nonblank identity snapshot. It reports no UID or
+callsign and does not send CoT or activate a route. A missing callsign fails
+the probe instead of generating one. The stage has not yet been run against
+the identity-capable Core; its no-default-network checks do not prove
+continuous egress isolation or independently establish the Core's UID.
