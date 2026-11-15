@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
 import com.weartak.plugin.aster.service.AsterPluginRuntime
+import com.weartak.plugin.aster.service.AsterHostIdentity
 import com.weartak.plugin.aster.service.AsterWearTakPluginBinder
 import com.weartak.plugin.aster.service.AsterWearTakPluginService
 import com.weartak.plugin.aster.spike.AsterProbe
@@ -59,6 +60,12 @@ class AsterPilotInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, result)
                 return
             }
+            if (arguments.getString("stage") == "actual-host-identity") {
+                actualHostIdentity()
+                result.putString("result", "ANDROID_ACTUAL_HOST_IDENTITY_SNAPSHOT_OK")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             val root = File(targetContext.filesDir, "aster-evaluation")
             check(root.isDirectory) { "Disposable app-private fixture directory missing." }
             when (arguments.getString("stage")) {
@@ -90,9 +97,53 @@ class AsterPilotInstrumentation : Instrumentation() {
     }
 
     private fun actualHostIngress() {
+        withActualHost { _, lease, connectivity ->
+            val worker = Executors.newSingleThreadExecutor()
+            try {
+                worker.submit(Callable {
+                    submitSyntheticIngress(lease.host) {
+                        check(connectivity.activeNetwork == null && lease.isActive) {
+                            "Host binding or no-default-network condition was lost."
+                        }
+                    }
+                }).get(60, TimeUnit.SECONDS)
+            } finally {
+                worker.shutdownNow()
+            }
+        }
+    }
+
+    private fun actualHostIdentity() {
+        withActualHost { binder, lease, connectivity ->
+            val deadline = SystemClock.elapsedRealtime() + 30000
+            while (binder.currentHostIdentity() == null) {
+                check(lease.isActive && connectivity.activeNetwork == null) {
+                    "Host binding or no-default-network condition was lost."
+                }
+                check(SystemClock.elapsedRealtime() < deadline) {
+                    "Core host identity is unavailable or incomplete."
+                }
+                Thread.sleep(100)
+            }
+            requireActualHostIdentity(
+                binder.currentHostIdentity(),
+                binder.status.extras.getBoolean("host_identity_ready"),
+            )
+        }
+    }
+
+    internal fun requireActualHostIdentity(identity: AsterHostIdentity.Identity?, ready: Boolean) {
+        check(identity != null && identity.uid.startsWith("WEAROS_") &&
+            identity.uid != "WEAROS_null" && identity.callsign.isNotBlank() && ready
+        ) { "Core host identity is unavailable or invalid." }
+    }
+
+    private fun withActualHost(
+        probe: (AsterWearTakPluginBinder, AsterTransportHostBinding, ConnectivityManager) -> Unit,
+    ) {
         val context = targetContext.applicationContext
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
-        check(connectivity.activeNetwork == null) { "Actual-host probe requires an offline emulator." }
+        check(connectivity.activeNetwork == null) { "Actual-host probe requires no default network." }
         val connected = CountDownLatch(1)
         var plugin: AsterWearTakPluginBinder? = null
         val connection = object : ServiceConnection {
@@ -123,17 +174,9 @@ class AsterPilotInstrumentation : Instrumentation() {
                 "The authenticated binding is not the expected Core host."
             }
             check(lease.host.asBinder() !is Binder) { "Core host must be a remote Binder." }
-            val worker = Executors.newSingleThreadExecutor()
-            try {
-                worker.submit(Callable {
-                    submitSyntheticIngress(lease.host) {
-                        check(connectivity.activeNetwork == null && lease.isActive) {
-                            "Offline host binding is unavailable."
-                        }
-                    }
-                }).get(60, TimeUnit.SECONDS)
-            } finally {
-                worker.shutdownNow()
+            probe(binder, lease, connectivity)
+            check(lease.isActive && connectivity.activeNetwork == null) {
+                "Host binding or no-default-network condition was lost."
             }
         } finally {
             context.unbindService(connection)

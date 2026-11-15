@@ -1,5 +1,6 @@
 package com.weartak.plugin.aster.transport
 
+import com.weartak.plugin.aster.service.AsterHostIdentity
 import com.weartak.plugin.sdk.transport.TransportPayloadKind
 import com.weartak.plugin.sdk.transport.TransportResultCode
 import com.weartak.plugin.sdk.transport.aidl.IPluginTransportCallbackV1
@@ -19,6 +20,22 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AsterActualHostProbeTest {
+    @Test
+    fun identityProbeRejectsMissingInvalidOrNotReadySnapshots() {
+        val probe = AsterPilotInstrumentation()
+        val valid = AsterHostIdentity.Identity("WEAROS_test", "Synthetic")
+        probe.requireActualHostIdentity(valid, true)
+        for (identity in listOf(null, AsterHostIdentity.Identity("WEAROS_null", "Synthetic"),
+            AsterHostIdentity.Identity("WEAROS_test", " "))) {
+            assertThrows(IllegalStateException::class.java) {
+                probe.requireActualHostIdentity(identity, true)
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            probe.requireActualHostIdentity(valid, false)
+        }
+    }
+
     @Test
     fun registersInboundKindsSubmitsSyntheticMessagesAndUnregisters() {
         val host = Host()
