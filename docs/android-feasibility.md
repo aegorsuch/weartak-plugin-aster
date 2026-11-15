@@ -1664,11 +1664,17 @@ a requery of the current control, not supply an identity itself.
 
 This is not a peer roster, secure provisioning, active route or proof of
 actual-core delivery. Local unit tests exercise the consumer with fake Binder
-controls; actual-core and watch qualification remain pending.
+controls; actual-core transport and watch qualification remain pending.
 
 The debug-only `actual-host-identity` emulator stage waits for a verified
 remote Core binding and a nonblank identity snapshot. It reports no UID or
 callsign and does not send CoT or activate a route. A missing callsign fails
-the probe instead of generating one. The stage has not yet been run against
-the identity-capable Core; its no-default-network checks do not prove
-continuous egress isolation or independently establish the Core's UID.
+the probe instead of generating one. The stage passed against Core
+`5.8.4-p691+72f6fd71` using Aster qualification APK p75 on the owned API 36
+x86_64 AVD. The success marker confirms the authenticated Core returned a
+nonblank UID and callsign; neither value was logged. Wi-Fi and mobile data
+were disabled, the active default network was `none`, IPv4 and IPv6 routes
+were empty, and both QEMU network backends were restricted before and after
+the probe. No CoT or chat was sent. This bounded identity result does not
+prove continuous egress isolation, networked delivery, production readiness,
+or watch compatibility; p75 remains a non-operational qualification artifact.
