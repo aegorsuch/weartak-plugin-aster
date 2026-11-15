@@ -23,4 +23,5 @@ android {
 
 dependencies {
     implementation(project(":spike:android"))
+    testImplementation("junit:junit:4.13.2")
 }

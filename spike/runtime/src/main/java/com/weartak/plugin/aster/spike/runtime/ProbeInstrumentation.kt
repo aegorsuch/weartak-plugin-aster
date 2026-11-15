@@ -128,41 +128,26 @@ class ProbeInstrumentation : Instrumentation() {
             when (val stage = arguments.getString("stage")) {
                 "describe-peer" -> results.putString("peer", AsterProbe.describePeer(root.path))
                 "describe-pilot" -> results.putString("peer", AsterProbe.describePilot(state.path, bundle.path))
-                "pilot-exchange" -> {
+                "pilot-exchange", "pilot-ingress-publisher" -> {
                     check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish")) {
                         "Synthetic exchange requires a disposable emulator."
                     }
                     val bind = requireNotNull(arguments.getString("bind"))
                     val peer = requireNotNull(arguments.getString("peer"))
-                    require(bind.startsWith("127.0.0.1:") && peer.contains("@127.0.0.1:"))
+                    requireLoopbackEndpoints(bind, peer)
                     check(AsterProbe.startPilot(state.path, bundle.path, bind, peer) == "SYNTHETIC_PILOT_RUNNING")
                     try {
-                        val remaining = mutableSetOf("outbound-chat", "outbound-cot")
-                        val deadline = android.os.SystemClock.elapsedRealtime() + 90000
-                        while (remaining.isNotEmpty()) {
-                            val item = AsterProbe.pollPilot()
-                            if (item != null) {
-                                check(item.size == 4 && item[1].toString(Charsets.US_ASCII) == peer.substringAfterLast('='))
-                                val name = remaining.single { File(root, "$it.wat1").readBytes().contentEquals(item[3]) }
-                                val id = File(root, "$name.id").readText(Charsets.UTF_8)
-                                val key = "weartak-transport/".toByteArray() +
-                                    java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
-                                check(key.contentEquals(item[2]))
-                                check(AsterProbe.acknowledgePilot(item[0].toString(Charsets.US_ASCII)) == "PILOT_EVENT_ACKNOWLEDGED")
-                                remaining.remove(name)
-                            }
-                            check(android.os.SystemClock.elapsedRealtime() < deadline) { "Android synthetic publication timed out." }
-                            Thread.sleep(100)
-                        }
-                        for (name in listOf("inbound-chat", "inbound-cot")) {
-                            val event = AsterProbe.publishPilot(
-                                File(root, "$name.id").readText(Charsets.UTF_8),
-                                File(root, "$name.wat1").readBytes(),
-                            )
-                            check(Regex("[0-9a-f]{64}").matches(event))
-                        }
-                        Thread.sleep(20000)
-                        results.putString("result", "ANDROID_JNI_SYNTHETIC_PEER_EXCHANGE_OK")
+                        val ingressOnly = stage == "pilot-ingress-publisher"
+                        runSyntheticPilotExchange(
+                            root, peer.substringAfterLast('='), ingressOnly,
+                            AsterProbe::pollPilot, AsterProbe::acknowledgePilot, AsterProbe::publishPilot,
+                            { android.os.SystemClock.elapsedRealtime() }, { Thread.sleep(it) },
+                        )
+                        results.putString("result", if (ingressOnly) {
+                            "ANDROID_JNI_SYNTHETIC_PEER_INGRESS_PUBLISHED"
+                        } else {
+                            "ANDROID_JNI_SYNTHETIC_PEER_EXCHANGE_OK"
+                        })
                     } finally {
                         check(AsterProbe.stopPilot() == "PILOT_STOPPED")
                     }
@@ -228,6 +213,58 @@ class ProbeInstrumentation : Instrumentation() {
             finish(Activity.RESULT_CANCELED, results)
         }
 
+    }
+
+    companion object {
+        internal fun requireLoopbackEndpoints(bind: String, peer: String) {
+            val local = Regex("127\\.0\\.0\\.1:([0-9]{1,5})").matchEntire(bind)
+            val remote = Regex("[A-Za-z0-9_-]{1,128}@127\\.0\\.0\\.1:([0-9]{1,5})=[0-9a-f]{64}")
+                .matchEntire(peer)
+            require(local != null && remote != null &&
+                local.groupValues[1].toInt() in 1..65535 &&
+                remote.groupValues[1].toInt() in 1..65535 &&
+                local.groupValues[1].toInt() != remote.groupValues[1].toInt()
+            ) { "Synthetic pilot requires distinct explicit loopback endpoints." }
+        }
+
+        internal fun runSyntheticPilotExchange(
+            root: File,
+            publisher: String,
+            ingressOnly: Boolean,
+            poll: () -> Array<ByteArray>?,
+            acknowledge: (String) -> String,
+            publish: (String, ByteArray) -> String,
+            now: () -> Long,
+            pause: (Long) -> Unit,
+        ) {
+            if (!ingressOnly) {
+                val remaining = mutableSetOf("outbound-chat", "outbound-cot")
+                val deadline = now() + 90000
+                while (remaining.isNotEmpty()) {
+                    val item = poll()
+                    if (item != null) {
+                        check(item.size == 4 && item[1].toString(Charsets.US_ASCII) == publisher)
+                        val name = remaining.single { File(root, "$it.wat1").readBytes().contentEquals(item[3]) }
+                        val id = File(root, "$name.id").readText(Charsets.UTF_8)
+                        val key = "weartak-transport/".toByteArray() +
+                            java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
+                        check(key.contentEquals(item[2]))
+                        check(acknowledge(item[0].toString(Charsets.US_ASCII)) == "PILOT_EVENT_ACKNOWLEDGED")
+                        remaining.remove(name)
+                    }
+                    check(now() < deadline) { "Android synthetic publication timed out." }
+                    pause(100)
+                }
+            }
+            for (name in listOf("inbound-chat", "inbound-cot")) {
+                val event = publish(
+                    File(root, "$name.id").readText(Charsets.UTF_8),
+                    File(root, "$name.wat1").readBytes(),
+                )
+                check(Regex("[0-9a-f]{64}").matches(event))
+            }
+            pause(if (ingressOnly) 150000 else 20000)
+        }
     }
 
     private fun expectRejected(message: String, operation: () -> Unit) {

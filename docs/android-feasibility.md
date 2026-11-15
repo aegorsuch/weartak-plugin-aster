@@ -1699,6 +1699,15 @@ no-default-network condition fence further admission and stop native ownership
 on the serialized worker. Core acceptance is still not a durable Core or
 recipient receipt.
 
+The synthetic peer's `pilot-ingress-publisher` stage publishes both prepared
+inbound frames without waiting for host outbound traffic, then keeps its native
+node alive for a bounded 150 seconds. The existing `pilot-exchange` stage still
+receives and acknowledges both outbound frames before publishing: it cannot
+drive an ingress-only Core session. Both peer stages require distinct explicit
+emulator-loopback endpoints. Publisher success denotes local native
+publication, not Core admission; the separate actual-host stage must establish
+admission, retention and ACK recovery.
+
 This stage has not been executed against Core or either watch. Its readiness
 checks do not establish sustained egress isolation or exclude mediated egress.
 Networked actual-Core execution remains gated on a separately isolated host:
