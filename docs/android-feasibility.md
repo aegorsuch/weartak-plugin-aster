@@ -1678,3 +1678,33 @@ were empty, and both QEMU network backends were restricted before and after
 the probe. No CoT or chat was sent. This bounded identity result does not
 prove continuous egress isolation, networked delivery, production readiness,
 or watch compatibility; p75 remains a non-operational qualification artifact.
+
+### Ingress-only native-to-Core qualification stage
+
+The debug-only `actual-host-native-ingress` stage connects the existing native
+pilot controller to the authenticated actual Core host. It negotiates chat and
+CoT ingress only; host outbound forwarding is disabled and its callback rejects
+publication. It requires the complete Core identity snapshot, distinct explicit
+loopback endpoints, the configured mission publisher, and the exact synthetic
+broadcast frames produced by `prepare` with `broadcast=true`. There is no
+service activation, watch entry point, new provisioning flow, or generated
+identity.
+
+The stage requires a fresh retained inbox without clearing any existing data.
+It retains each exact frame before native ACK, requires successful Core
+admission, and verifies both distinct frames survive reopening the inbox.
+It then reopens the native node to check ACK persistence without deliberately
+replaying the inbox into Core. Binding, identity changes, and loss of the
+no-default-network condition fence further admission and stop native ownership
+on the serialized worker. Core acceptance is still not a durable Core or
+recipient receipt.
+
+This stage has not been executed against Core or either watch. Its readiness
+checks do not establish sustained egress isolation or exclude mediated egress.
+Networked actual-Core execution remains gated on a separately isolated host:
+local ADB, an API 36 emulator capable of the already-demonstrated ARM64
+translation, verified compatible signed Core/Aster qualification APKs, and no
+external host uplink, radio or proxy path throughout the synthetic run.
+Guest loopback remains available for the separate synthetic peer. No
+shared-host firewall changes or physical-watch writes are authorized by this
+stage.

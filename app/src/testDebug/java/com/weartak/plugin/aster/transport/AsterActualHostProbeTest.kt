@@ -21,6 +21,40 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class AsterActualHostProbeTest {
     @Test
+    fun nativeProbeRequiresBothExactFramesNotTwoCopiesOfOneKind() {
+        val probe = AsterPilotInstrumentation()
+        val expected = listOf("chat".toByteArray(), "cot".toByteArray())
+        probe.requireExactNativeFrames(expected, expected.reversed().map { it.copyOf() })
+        for (retained in listOf(
+            emptyList(),
+            listOf(expected.first(), expected.first()),
+            listOf(expected.first(), "changed cot".toByteArray()),
+            expected + "extra".toByteArray(),
+        )) {
+            assertThrows(IllegalStateException::class.java) { probe.requireExactNativeFrames(expected, retained) }
+        }
+    }
+
+    @Test
+    fun nativeProbeRejectsExternalMalformedOrSharedEndpoints() {
+        val probe = AsterPilotInstrumentation()
+        val publisher = "a".repeat(64)
+        val peer = "synthetic@127.0.0.1:31002=$publisher"
+        assertEquals(publisher, probe.requireLoopbackPeer("127.0.0.1:31001", peer))
+        for ((bind, remote) in listOf(
+            "0.0.0.0:31001" to peer,
+            "127.0.0.1:0" to peer,
+            "127.0.0.1:65536" to peer,
+            "127.0.0.1:31002" to peer,
+            "127.0.0.1:31001" to peer.replace("127.0.0.1", "192.0.2.1"),
+            "127.0.0.1:31001" to "$peer,trailing",
+            "127.0.0.1:31001" to peer.dropLast(1),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { probe.requireLoopbackPeer(bind, remote) }
+        }
+    }
+
+    @Test
     fun identityProbeRejectsMissingInvalidOrNotReadySnapshots() {
         val probe = AsterPilotInstrumentation()
         val valid = AsterHostIdentity.Identity("WEAROS_test", "Synthetic")

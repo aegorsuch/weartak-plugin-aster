@@ -40,6 +40,20 @@ class AsterPilotControllerTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
+    fun readinessLossFencesCallbackAndStopsNativeOnWorker() {
+        var ready = true
+        Harness(ready = { ready }).use { h ->
+            h.worker { h.controller.start() }
+            ready = false
+            assertEquals(TransportResultCode.INACTIVE_SESSION, h.host.callback!!.sendMessage(request()).code)
+            h.worker { assertThrows(IllegalStateException::class.java) { h.controller.tick() } }
+            assertFalse(h.node.running)
+            assertEquals(1, h.events.count { it == "native-stop" })
+            assertTrue(h.host.deliveries.isEmpty())
+        }
+    }
+
+    @Test
     fun ingressNegotiatesAndRetainsBeforeAdmissionAndRevocationStopsFurtherCalls() {
         assumeTrue("Pilot inbox needs POSIX filesystem support.", "posix" in FileSystems.getDefault().supportedFileAttributeViews())
         val publisher = "a".repeat(64)
@@ -49,7 +63,9 @@ class AsterPilotControllerTest {
             recipientUid = "local", senderCallsign = "Synthetic Peer",
         )
         val inbox = AsterPilotInbox(temporary.root.toPath().resolve("inbox"))
-        Harness { node -> AsterPilotIngress(node, inbox, publisher, "local", "peer") }.use { h ->
+        Harness(enableOutbound = false) { node ->
+            AsterPilotIngress(node, inbox, publisher, "local", "peer")
+        }.use { h ->
             h.node.next = arrayOf(
                 "b".repeat(64).toByteArray(), publisher.toByteArray(),
                 AsterPilotProtocol.logicalKey(message.messageId), AsterPilotProtocol.encode(message),
@@ -61,6 +77,8 @@ class AsterPilotControllerTest {
             h.worker { h.controller.start(); h.controller.tick(); h.controller.tick() }
             assertEquals(listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
                 h.host.registered!!.inboundPayloadKinds)
+            assertTrue(h.host.registered!!.outboundPayloadKinds.isEmpty())
+            assertEquals(TransportResultCode.UNSUPPORTED, h.host.callback!!.sendMessage(request()).code)
             assertEquals(listOf("inbound"), h.host.received.map { it.messageId })
             h.controller.revoke()
             h.worker { assertThrows(IllegalStateException::class.java) { h.controller.tick() } }
@@ -102,6 +120,36 @@ class AsterPilotControllerTest {
                 h.controller.start()
                 assertThrows(IllegalStateException::class.java) { h.controller.tick() }
             }
+            assertEquals(1, inbox.entries().size)
+            assertTrue(h.host.received.isEmpty())
+            assertFalse(h.node.running)
+        }
+    }
+
+    @Test
+    fun readinessLossAfterNativeAckRetainsInboxWithoutHostAdmission() {
+        assumeTrue("Pilot inbox needs POSIX filesystem support.", "posix" in FileSystems.getDefault().supportedFileAttributeViews())
+        var ready = true
+        val publisher = "a".repeat(64)
+        val inbox = AsterPilotInbox(temporary.root.toPath().resolve("inbox"))
+        val message = TransportMessageParcel(
+            messageId = "readiness-lost", payloadKind = TransportPayloadKind.CHAT_UTF8,
+            payload = "synthetic-only".toByteArray(), senderUid = "peer",
+            recipientUid = "local", senderCallsign = "Synthetic Peer",
+        )
+        Harness(enableOutbound = false, ready = { ready }) { node ->
+            AsterPilotIngress(node, inbox, publisher, "local", "peer")
+        }.use { h ->
+            h.node.next = arrayOf(
+                "b".repeat(64).toByteArray(), publisher.toByteArray(),
+                AsterPilotProtocol.logicalKey(message.messageId), AsterPilotProtocol.encode(message),
+            )
+            h.node.afterAck = { ready = false }
+            h.worker {
+                h.controller.start()
+                assertThrows(IllegalStateException::class.java) { h.controller.tick() }
+            }
+            assertEquals(1, h.node.acknowledgments)
             assertEquals(1, inbox.entries().size)
             assertTrue(h.host.received.isEmpty())
             assertFalse(h.node.running)
@@ -278,7 +326,11 @@ class AsterPilotControllerTest {
     )
 
     @Suppress("DEPRECATION")
-    private class Harness(ingress: ((Node) -> AsterPilotIngress)? = null) : AutoCloseable {
+    private class Harness(
+        enableOutbound: Boolean = true,
+        ready: () -> Boolean = { true },
+        ingress: ((Node) -> AsterPilotIngress)? = null,
+    ) : AutoCloseable {
         val events = mutableListOf<String>()
         val node = Node(events)
         val host = Host(events, node)
@@ -303,7 +355,10 @@ class AsterPilotControllerTest {
                     putBinder(TransportContract.EXTRA_CONTROL, host)
                 },
             ), uid)!!
-            controller = AsterPilotController(binding, node, executor, "local", "peer", { uid }, { now }, ingress?.invoke(node))
+            controller = AsterPilotController(
+                binding, node, executor, "local", "peer", { uid }, { now }, ingress?.invoke(node),
+                enableOutbound = enableOutbound, ready = ready,
+            )
         }
 
         fun worker(action: () -> Unit) {

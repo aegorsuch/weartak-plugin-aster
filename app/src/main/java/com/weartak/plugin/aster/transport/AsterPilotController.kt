@@ -19,6 +19,8 @@ internal class AsterPilotController(
     private val callingUid: () -> Int = Binder::getCallingUid,
     private val clock: () -> Long = System::currentTimeMillis,
     private val ingress: AsterPilotIngress? = null,
+    private val enableOutbound: Boolean = true,
+    private val ready: () -> Boolean = { true },
 ) {
     private val lock = Any()
     private var session: AsterPilotHostSession? = null
@@ -44,7 +46,7 @@ internal class AsterPilotController(
     fun start(): String {
         requireWorker()
         synchronized(lock) {
-            check(!revoked && !closed && session == null && !started && binding.isActive) {
+            check(!revoked && !closed && session == null && !started && bindingActive()) {
                 "Synthetic pilot is not fresh or host binding is inactive."
             }
         }
@@ -52,6 +54,7 @@ internal class AsterPilotController(
             val candidate = AsterPilotHostSession(
                 binding.host, binding.uid, localTakUid, peerTakUid, worker, node::publish,
                 callingUid, clock, ::bindingActive, enableIngress = ingress != null,
+                enableOutbound = enableOutbound,
             )
             val alreadyRevoked = synchronized(lock) {
                 session = candidate
@@ -135,7 +138,7 @@ internal class AsterPilotController(
         failure?.let { throw it }
     }
 
-    private fun bindingActive(): Boolean = !revoked && binding.isActive
+    private fun bindingActive(): Boolean = !revoked && binding.isActive && ready()
 
     private fun scheduledTick() {
         try {
