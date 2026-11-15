@@ -27,6 +27,32 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [34])
 class AsterPilotHostSessionTest {
     @Test
+    fun inboundOnlyRegistrationRejectsOutboundWithoutPublishingOrReportingDelivery() {
+        val host = Host()
+        val queue = Queue()
+        var caller = 42
+        val session = AsterPilotHostSession(
+            host, 42, "local", "peer", queue,
+            publish = { _, _ -> throw AssertionError("Inbound-only session must not publish.") },
+            callingUid = { caller }, enableIngress = true, enableOutbound = false,
+        )
+        worker { session.register() }
+        assertTrue(host.capabilities!!.outboundPayloadKinds.isEmpty())
+        assertEquals(
+            listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8),
+            host.capabilities!!.inboundPayloadKinds,
+        )
+        assertEquals(TransportResultCode.UNSUPPORTED, session.callback.sendMessage(request("blocked")).code)
+        caller = 99
+        assertEquals(TransportResultCode.UNAUTHORIZED, session.callback.sendMessage(request("wrong-caller")).code)
+        assertTrue(queue.work.isEmpty())
+        assertTrue(host.deliveries.isEmpty())
+        worker { session.close() }
+        caller = 42
+        assertEquals(TransportResultCode.INACTIVE_SESSION, session.callback.sendMessage(request("closed")).code)
+    }
+
+    @Test
     fun broadcastChatRoutesOnlyToConfiguredPeerWithoutRelaxingIdentityChecks() {
         val host = Host()
         val queue = Queue()

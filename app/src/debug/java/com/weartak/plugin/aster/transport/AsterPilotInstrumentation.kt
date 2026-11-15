@@ -66,6 +66,12 @@ class AsterPilotInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, result)
                 return
             }
+            if (arguments.getString("stage") == "actual-host-native-ingress") {
+                actualHostNativeIngress()
+                result.putString("result", "ANDROID_ACTUAL_HOST_NATIVE_SYNTHETIC_INGRESS_OK")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             val root = File(targetContext.filesDir, "aster-evaluation")
             check(root.isDirectory) { "Disposable app-private fixture directory missing." }
             when (arguments.getString("stage")) {
@@ -136,6 +142,120 @@ class AsterPilotInstrumentation : Instrumentation() {
         check(identity != null && identity.uid.startsWith("WEAROS_") &&
             identity.uid != "WEAROS_null" && identity.callsign.isNotBlank() && ready
         ) { "Core host identity is unavailable or invalid." }
+    }
+
+    internal fun requireLoopbackPeer(bind: String, peer: String): String {
+        val local = Regex("127\\.0\\.0\\.1:([0-9]{1,5})").matchEntire(bind)
+        val remote = Regex("[A-Za-z0-9_-]{1,128}@127\\.0\\.0\\.1:([0-9]{1,5})=([0-9a-f]{64})")
+            .matchEntire(peer)
+        require(local != null && remote != null &&
+            local.groupValues[1].toInt() in 1..65535 &&
+            remote.groupValues[1].toInt() in 1..65535 &&
+            local.groupValues[1].toInt() != remote.groupValues[1].toInt()
+        ) { "Actual-host native probe requires distinct emulator-loopback endpoints and a mission publisher." }
+        return remote.groupValues[2]
+    }
+
+    private fun actualHostNativeIngress() {
+        val bind = requireNotNull(arguments.getString("bind"))
+        val peer = requireNotNull(arguments.getString("peer"))
+        val publisher = requireLoopbackPeer(bind, peer)
+        withActualHost { binder, lease, connectivity ->
+            val context = targetContext.applicationContext
+            val root = File(context.filesDir, "aster-evaluation")
+            check(root.isDirectory && !Files.isSymbolicLink(root.toPath())) {
+                "Disposable app-private fixture directory missing or unsafe."
+            }
+            val expected = listOf("inbound-chat", "inbound-cot").map { name ->
+                val file = File(root, "$name.wat1")
+                check(file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+                    file.length() in 1..AsterPilotProtocol.MAX_ENVELOPE_BYTES.toLong()
+                ) { "Native probe requires bounded synthetic inbound fixtures." }
+                file.readBytes()
+            }
+            val messages = expected.map(AsterPilotProtocol::decode)
+            check(messages.map { it.payloadKind } ==
+                listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8) &&
+                messages.all { it.senderUid == PEER_UID } &&
+                messages.first().recipientUid == "All Chat Rooms" &&
+                messages.last().payload.toString(Charsets.UTF_8).contains("synthetic emulator only")
+            ) { "Native probe requires prepared synthetic broadcast fixtures." }
+            val identity = binder.currentHostIdentity()
+            requireActualHostIdentity(identity, binder.status.extras.getBoolean("host_identity_ready"))
+            val localUid = requireNotNull(identity).uid
+            fun ready() = lease.isActive && connectivity.activeNetwork == null &&
+                binder.currentHostIdentity() == identity
+            fun requireReady() {
+                check(ready()) { "Core binding, identity, or no-default-network condition was lost." }
+            }
+            val worker = Executors.newSingleThreadExecutor()
+            fun <T> onWorker(action: () -> T): T =
+                worker.submit(Callable { action() }).get(90, TimeUnit.SECONDS)
+            try {
+                AsterPluginRuntime.initialize(context)
+                val node = AsterPluginRuntime.pilotNode(context, bind, peer)
+                val guardedNode = object : AsterPilotNode by node {
+                    override fun poll(): Array<ByteArray>? {
+                        requireReady()
+                        return node.poll()?.also { item ->
+                            check(item.size == 4 && expected.any { it.contentEquals(item[3]) }) {
+                                "Native delivery differs from the synthetic fixtures."
+                            }
+                        }
+                    }
+                    override fun acknowledge(eventId: String) {
+                        requireReady()
+                        node.acknowledge(eventId)
+                    }
+                }
+                val inbox = onWorker { AsterPilotInbox(File(root, "actual-host-native-inbox").toPath()) }
+                check(inbox.entries().isEmpty()) { "Native probe requires a fresh retained inbox; existing data is preserved." }
+                val ingress = AsterPilotIngress(guardedNode, inbox, publisher, localUid, PEER_UID)
+                val controller = AsterPilotController(
+                    lease, guardedNode, worker, localUid, PEER_UID, ingress = ingress,
+                    enableOutbound = false, ready = ::ready,
+                )
+                try {
+                    onWorker {
+                        requireReady()
+                        controller.start()
+                        val deadline = SystemClock.elapsedRealtime() + 60000
+                        while (inbox.entries().size < expected.size) {
+                            controller.tick()
+                            check(SystemClock.elapsedRealtime() < deadline) { "Native peer-to-Core ingress timed out." }
+                            Thread.sleep(100)
+                        }
+                        val retained = inbox.entries().map { AsterPilotProtocol.encode(it.message) }
+                        requireExactNativeFrames(expected, retained)
+                        controller.tick()
+                        controller.close()
+                        requireReady()
+                        val reopened = AsterPluginRuntime.pilotNode(context, bind, peer)
+                        reopened.start()
+                        try {
+                            check(reopened.poll() == null) { "Native ACK did not survive node restart." }
+                            val recovered = AsterPilotInbox(File(root, "actual-host-native-inbox").toPath())
+                                .entries().map { AsterPilotProtocol.encode(it.message) }
+                            requireExactNativeFrames(expected, recovered)
+                            requireReady()
+                        } finally {
+                            reopened.stop()
+                        }
+                    }
+                } finally {
+                    controller.revoke()
+                    onWorker { controller.close() }
+                }
+            } finally {
+                worker.shutdownNow()
+            }
+        }
+    }
+
+    internal fun requireExactNativeFrames(expected: List<ByteArray>, retained: List<ByteArray>) {
+        check(retained.size == expected.size && expected.all { frame ->
+            retained.count { it.contentEquals(frame) } == 1
+        }) { "Retained native envelopes differ from the synthetic fixtures." }
     }
 
     private fun withActualHost(

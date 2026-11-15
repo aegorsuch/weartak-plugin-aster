@@ -33,6 +33,7 @@ internal class AsterPilotHostSession(
     private val clock: () -> Long = System::currentTimeMillis,
     private val bindingActive: () -> Boolean = { host.asBinder().isBinderAlive },
     private val enableIngress: Boolean = false,
+    private val enableOutbound: Boolean = true,
 ) {
     private val lock = Any()
     private var session: TransportSession? = null
@@ -56,6 +57,9 @@ internal class AsterPilotHostSession(
                 val current = session
                 if (closed || !bindingActive() || current == null) return@synchronized error(
                     TransportResultCode.INACTIVE_SESSION, "Pilot session is inactive.",
+                )
+                if (!enableOutbound) return@synchronized error(
+                    TransportResultCode.UNSUPPORTED, "Pilot outbound forwarding is disabled.",
                 )
                 if (request == null) return@synchronized error(
                     TransportResultCode.INVALID_REQUEST, "Missing transport request.",
@@ -130,8 +134,10 @@ internal class AsterPilotHostSession(
         check(supported != null && supported.runtimeAvailable &&
             TransportValidator.capabilities(supported, true).code == TransportResultCode.ACCEPTED
         ) { "Host transport is unavailable." }
-        val kinds = listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8)
-            .filter { it in supported.outboundPayloadKinds }
+        val kinds = if (enableOutbound) {
+            listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8)
+                .filter { it in supported.outboundPayloadKinds }
+        } else emptyList()
         val inboundKinds = if (enableIngress) {
             listOf(TransportPayloadKind.CHAT_UTF8, TransportPayloadKind.COT_XML_UTF8).also {
                 check(it.all { kind -> kind in supported.inboundPayloadKinds }) {
@@ -150,7 +156,7 @@ internal class AsterPilotHostSession(
             recipientReceipts = false,
         )
         check(TransportValidator.capabilities(capabilities).code == TransportResultCode.ACCEPTED) {
-            "Host does not support a pilot outbound payload kind."
+            "Host does not support the requested pilot payload kinds."
         }
         val registration = host.registerTransport(capabilities, callback)
         check(registration != null && registration.code == TransportResultCode.ACCEPTED &&
