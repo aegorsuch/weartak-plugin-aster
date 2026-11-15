@@ -63,7 +63,7 @@ host-contract-check:
     - !reference [.android, before_script]
   script:
     # JVM checks only. Do not assemble or publish an APK without validated JNI.
-    - bash gradlew --no-daemon --console=plain :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :integration-test-host:lintDebug -x :spike:android:preBuild
+    - bash gradlew --no-daemon --console=plain :app:testDebugUnitTest :app:testReleaseUnitTest :spike:runtime:testDebugUnitTest :app:lintDebug :spike:runtime:lintDebug :integration-test-host:lintDebug -x :spike:android:preBuild
   artifacts:
     when: always
     expire_in: 14 days
@@ -71,9 +71,12 @@ host-contract-check:
       junit:
         - app/build/test-results/testDebugUnitTest/TEST-*.xml
         - app/build/test-results/testReleaseUnitTest/TEST-*.xml
+        - spike/runtime/build/test-results/testDebugUnitTest/TEST-*.xml
     paths:
       - app/build/reports/tests/
       - app/build/reports/lint-results-*
+      - spike/runtime/build/reports/tests/
+      - spike/runtime/build/reports/lint-results-*
       - integration-test-host/build/reports/lint-results-*
 
 ci-contract-check:
