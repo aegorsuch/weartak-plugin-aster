@@ -10,9 +10,13 @@ import com.weartak.plugin.aster.BuildConfig
 import com.weartak.plugin.sdk.WearTakPluginContract
 import com.weartak.plugin.sdk.aidl.IWearTakHostCallback
 import com.weartak.plugin.sdk.aidl.IWearTakPlugin
+import com.weartak.plugin.sdk.aidl.IWearTakPluginControl
+import com.weartak.plugin.sdk.DeviceStatusContract
 import com.weartak.plugin.sdk.lifecycle.PluginLifecycleEvent
 import com.weartak.plugin.sdk.lifecycle.PluginLifecycleMachine
 import com.weartak.plugin.sdk.model.CotReadyEventParcel
+import com.weartak.plugin.sdk.model.DeviceStatusParcel
+import com.weartak.plugin.sdk.model.HostSettingsParcel
 import com.weartak.plugin.sdk.model.PluginErrorParcel
 import com.weartak.plugin.sdk.model.PluginInitParcel
 import com.weartak.plugin.sdk.model.PluginLifecycleState
@@ -22,6 +26,7 @@ import com.weartak.plugin.sdk.model.SharedBufferParcel
 import com.weartak.plugin.sdk.transport.TransportContract
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,6 +37,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -98,6 +104,76 @@ class AsterHostLifecycleTest {
         assertTrue(subtitle.toByteArray(Charsets.UTF_8).size <= 256)
         assertTrue(message.startsWith(subtitle))
         assertTrue(subtitle.isNotEmpty())
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun verifiedHostControlIdentityRefreshesAndIsClearedOnDetach() {
+        val context = RuntimeEnvironment.getApplication()
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+        info.signatures = arrayOf(Signature("abcd"))
+        shadowOf(context.packageManager).installPackage(info)
+        val binder = boundPlugin()
+        binder.attachHost()
+        var callsign = "Alpha"
+        val controlBinder = Binder()
+        val control = Proxy.newProxyInstance(
+            IWearTakPluginControl::class.java.classLoader,
+            arrayOf(IWearTakPluginControl::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "asBinder" -> controlBinder
+                "getDeviceStatus" -> DeviceStatusParcel(
+                    online = false,
+                    summary = "",
+                    telemetry = Bundle().apply {
+                        putString(DeviceStatusContract.KEY_TAK_UID, "WEAROS_test")
+                        putString(DeviceStatusContract.KEY_CALLSIGN, callsign)
+                    },
+                )
+                else -> error("Unexpected control method ${method.name}")
+            }
+        } as IWearTakPluginControl
+        val init = PluginInitParcel(
+            hostPackageName = context.packageName,
+            hostUid = Binder.getCallingUid(),
+            pluginIdExpected = context.packageName,
+            hostExtras = Bundle().apply {
+                putInt(TransportContract.EXTRA_VERSION, TransportContract.VERSION)
+                putBinder(TransportContract.EXTRA_CONTROL, LeaseBinder())
+            },
+        )
+        try {
+            binder.initializePluginV2(init, control, null)
+            awaitIdentity(binder, "Alpha")
+            assertTrue(binder.mainUiState.getBoolean("host_identity_ready"))
+            assertTrue(binder.status.extras.getBoolean("host_identity_ready"))
+            callsign = "Bravo"
+            binder.onHostSettingsChanged(
+                HostSettingsParcel(
+                    revision = 1,
+                    hostApiVersion = 1,
+                    hostPackageName = context.packageName,
+                    snapshotTimeUtcMillis = 0,
+                ),
+            )
+            awaitIdentity(binder, "Bravo")
+            binder.detachHost()
+            assertNull(binder.currentHostIdentity())
+            assertFalse(binder.mainUiState.getBoolean("host_identity_ready"))
+            assertEquals("unavailable or incomplete", binder.status.extras.getString("host_identity_status"))
+        } finally {
+            binder.detachHost()
+            binder.closeIdentityWorker()
+        }
+    }
+
+    private fun awaitIdentity(binder: AsterWearTakPluginBinder, callsign: String) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (binder.currentHostIdentity()?.callsign != callsign && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+        }
+        assertEquals(callsign, binder.currentHostIdentity()?.callsign)
     }
 
     @Suppress("DEPRECATION")
