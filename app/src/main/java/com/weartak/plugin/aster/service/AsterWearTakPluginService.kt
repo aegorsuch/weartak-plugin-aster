@@ -36,6 +36,7 @@ class AsterWearTakPluginService : Service() {
 
     override fun onDestroy() {
         binder.detachHost()
+        binder.closeIdentityWorker()
         lifecycle.dispatch(PluginLifecycleEvent.RESET)
         AsterPluginRuntime.updateLifecycle(lifecycle.snapshot())
         super.onDestroy()

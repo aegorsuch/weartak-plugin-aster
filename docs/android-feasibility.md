@@ -1646,3 +1646,22 @@ evaluation APK p64, with SHA-256
 The TAK.gov artifact and GitHub mirror matched; the package, version,
 signature and ARM ABIs were checked. This is an evaluation release, not an
 operational artifact or authorization to install it on a watch.
+
+### Host identity consumption
+
+The evaluation service can query the authenticated host control for the
+optional TAK UID and callsign using the canonical SDK identity key. The query
+runs on a dedicated worker and does not depend on host uplink connectivity.
+Missing or blank values leave `host_identity_ready` false in queried plugin
+status and main UI state; they are not replaced with a plugin-derived Android
+ID or generated callsign. Authenticated
+settings revisions request a fresh snapshot, while detach, Binder death,
+transport loss and reinitialization fence cached and in-flight results.
+The host may change identity after a snapshot; callbacks are best-effort, so
+future routing must requery when freshness matters. The callback has no
+binding-generation identifier; a delayed same-host callback can only trigger
+a requery of the current control, not supply an identity itself.
+
+This is not a peer roster, secure provisioning, active route or proof of
+actual-core delivery. Local unit tests exercise the consumer with fake Binder
+controls; actual-core and watch qualification remain pending.

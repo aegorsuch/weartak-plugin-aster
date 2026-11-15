@@ -48,6 +48,7 @@ gates.
 Version 0.1.0-evaluation remains evaluation-only and is not production-ready.
 
 - p64: Added exact All Chat Rooms broadcast routing for configured synthetic peers, with fake-host and loopback qualification; not production-ready.
+- p67: Documented canonical synthetic broadcast qualification and evaluation release provenance; no operational behavior changed.
 
 The project follows the WearTAK plugin template's Gradle, SDK AAR, service
 action, and signature-protected Binder conventions. SDK AAR provenance and

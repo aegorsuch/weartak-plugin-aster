@@ -35,6 +35,7 @@ import com.weartak.plugin.sdk.validation.MainUiSchemaContractValidator
 import com.weartak.plugin.sdk.validation.PluginMetadataValidator
 import com.weartak.plugin.sdk.v2.aidl.IWearTakPluginHostControlV2
 import com.weartak.plugin.sdk.v3.aidl.IWearTakPluginHostControlV3
+import java.util.concurrent.Executors
 
 class AsterWearTakPluginBinder(
     private val lifecycle: PluginLifecycleMachine,
@@ -46,6 +47,10 @@ class AsterWearTakPluginBinder(
     private var transportHost: AsterTransportHostBinding? = null
     private var transportGeneration = 0L
     private var transportAttached = false
+    private val identityWorker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "aster-host-identity").apply { isDaemon = true }
+    }
+    private val hostIdentity = AsterHostIdentity(identityWorker)
 
     private val guard by lazy { PluginBinderGuard(TAG, lifecycle) }
 
@@ -68,11 +73,12 @@ class AsterWearTakPluginBinder(
         operation = "getStatus",
         fallback = PluginStatusParcel(lifecycle.snapshot(), message = "unavailable"),
     ) {
-        AsterPluginRuntime.getStatus(lifecycle.snapshot())
+        val status = AsterPluginRuntime.getStatus(lifecycle.snapshot())
+        status.copy(extras = withIdentityStatus(status.extras))
     }
 
     override fun initializePlugin(init: PluginInitParcel?, pluginControl: IWearTakPluginControl?) {
-        initializeHost("initializePlugin", init)
+        initializeHost("initializePlugin", init, pluginControl)
     }
 
     override fun initializePluginV2(
@@ -80,7 +86,7 @@ class AsterWearTakPluginBinder(
         pluginControl: IWearTakPluginControl?,
         pluginControlV2: IWearTakPluginHostControlV2?,
     ) {
-        initializeHost("initializePluginV2", init)
+        initializeHost("initializePluginV2", init, pluginControl)
     }
 
     override fun initializePluginV3(
@@ -89,10 +95,14 @@ class AsterWearTakPluginBinder(
         pluginControlV2: IWearTakPluginHostControlV2?,
         pluginControlV3: IWearTakPluginHostControlV3?,
     ) {
-        initializeHost("initializePluginV3", init)
+        initializeHost("initializePluginV3", init, pluginControl)
     }
 
-    private fun initializeHost(operation: String, init: PluginInitParcel?) {
+    private fun initializeHost(
+        operation: String,
+        init: PluginInitParcel?,
+        pluginControl: IWearTakPluginControl?,
+    ) {
         val callerUid = Binder.getCallingUid()
         val generation = synchronized(transportLock) { transportGeneration }
         guard.command(
@@ -116,6 +126,18 @@ class AsterWearTakPluginBinder(
                 if (generation != transportGeneration || (verified != null && !transportAttached)) {
                     verified?.close()
                     throw IllegalStateException("Host binding changed during transport initialization.")
+                }
+                try {
+                    if (verified == null) {
+                        hostIdentity.clear()
+                    } else {
+                        hostIdentity.replace(verified.uid, verified.packageName, pluginControl) {
+                            verified.isActive
+                        }
+                    }
+                } catch (failure: RemoteException) {
+                    verified?.close()
+                    throw failure
                 }
                 transportHost?.close()
                 transportHost = verified
@@ -143,6 +165,7 @@ class AsterWearTakPluginBinder(
         synchronized(transportLock) {
             transportAttached = false
             transportGeneration++
+            hostIdentity.clear()
             transportHost?.close()
             transportHost = null
         }
@@ -201,7 +224,15 @@ class AsterWearTakPluginBinder(
     override fun getSettingsValues() = Bundle()
 
     override fun onHostSettingsChanged(hostSettings: com.weartak.plugin.sdk.model.HostSettingsParcel?) {
-        Log.d(TAG, "host settings update received; no settings are declared")
+        if (hostSettings == null) {
+            Log.w(TAG, "Host settings callback omitted its snapshot")
+            return
+        }
+        hostIdentity.settingsChanged(
+            Binder.getCallingUid(),
+            hostSettings.hostPackageName,
+            hostSettings.revision,
+        )
     }
 
     override fun applySettingsWithResult(
@@ -267,7 +298,20 @@ class AsterWearTakPluginBinder(
         }
     }
 
-    override fun getMainUiState() = AsterPluginRuntime.getMainUiState()
+    override fun getMainUiState() = withIdentityStatus(AsterPluginRuntime.getMainUiState())
+
+    private fun withIdentityStatus(state: Bundle) = state.apply {
+        val ready = hostIdentity.current() != null
+        putBoolean("host_identity_ready", ready)
+        putString("host_identity_status", if (ready) "ready" else "unavailable or incomplete")
+    }
+
+    internal fun currentHostIdentity(): AsterHostIdentity.Identity? = hostIdentity.current()
+
+    internal fun closeIdentityWorker() {
+        hostIdentity.clear()
+        identityWorker.shutdown()
+    }
 
     private fun hostedSubtitle(message: String): String {
         val bytes = message.toByteArray(Charsets.UTF_8)
