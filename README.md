@@ -49,6 +49,8 @@ Version 0.1.0-evaluation remains evaluation-only and is not production-ready.
 
 - p64: Added exact All Chat Rooms broadcast routing for configured synthetic peers, with fake-host and loopback qualification; not production-ready.
 - p67: Documented canonical synthetic broadcast qualification and evaluation release provenance; no operational behavior changed.
+- p70: Added authenticated host identity snapshots with lifecycle fencing; actual-Core qualification remains pending.
+- p74: Added a debug-only actual-Core identity snapshot probe for emulator qualification; it sends no CoT and activates no route.
 
 The project follows the WearTAK plugin template's Gradle, SDK AAR, service
 action, and signature-protected Binder conventions. SDK AAR provenance and
