@@ -38,16 +38,18 @@ class QualificationTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.library = b"synthetic library fixture, not executable"
         self.native_hash = hashlib.sha256(self.library).hexdigest()
+        self.armv7_library = b"synthetic ARMv7 library fixture, not executable"
+        self.armv7_hash = hashlib.sha256(self.armv7_library).hexdigest()
         self.apk = self.root / "fixture.apk"
         self.write_apk(self.apk)
         self.certificates = f"Signer #1 certificate SHA-256 digest: {qualification.SIGNER}\n"
         self.identity = ("com.weartak.plugin.aster", "5", "0.1.0-evaluation")
         self.badging = "package: name='%s' versionCode='%s' versionName='%s'\n" % self.identity
 
-    def write_apk(self, path, native=True, abi="x86_64"):
+    def write_apk(self, path, native=True, abi="x86_64", library=None):
         with zipfile.ZipFile(path, "w") as archive:
             if native:
-                archive.writestr(f"lib/{abi}/libweartak_aster_spike.so", self.library)
+                archive.writestr(f"lib/{abi}/libweartak_aster_spike.so", self.library if library is None else library)
             archive.writestr("assets/legal/LICENSE", "synthetic legal fixture")
             archive.writestr("assets/legal/native-dependencies/inventory.json", "{}")
 
@@ -88,9 +90,10 @@ class QualificationTest(unittest.TestCase):
         with patch.object(qualification, "run", side_effect=[self.certificates, self.badging]):
             with self.assertRaises(qualification.QualificationError):
                 qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash, "arm64-v8a")
-        self.write_apk(self.apk, abi="arm64-v8a")
-        with patch.object(qualification, "run", side_effect=[self.certificates, self.badging]):
-            qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash, "arm64-v8a")
+        for abi in ("arm64-v8a", "armeabi-v7a"):
+            self.write_apk(self.apk, abi=abi)
+            with patch.object(qualification, "run", side_effect=[self.certificates, self.badging]):
+                qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash, abi)
 
     def test_metadata_uses_aapt2_for_package_identity(self):
         with patch.object(qualification, "run", return_value=self.badging) as tool:
@@ -114,14 +117,35 @@ class QualificationTest(unittest.TestCase):
         arm_name = "WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-p5.apk"
         arm_apk = arm_directory / arm_name
         self.write_apk(arm_apk, abi="arm64-v8a")
+        armv7_name = "WearTAK-Plugin-Aster-0.1.0-evaluation-armv7-p5.apk"
+        armv7_apk = arm_directory / armv7_name
+        self.write_apk(armv7_apk, abi="armeabi-v7a", library=self.armv7_library)
         (self.root / "build/qualification-inputs.sha256").write_text(
-            f"{qualification.digest(arm_apk)}  build/qualification-inputs/{arm_name}\n",
+            f"{qualification.digest(arm_apk)}  build/qualification-inputs/{arm_name}\n"
+            f"{qualification.digest(armv7_apk)}  build/qualification-inputs/{armv7_name}\n",
         )
         (self.root / "build/native-inputs.sha256").write_text(
             f"{self.native_hash}  build/emulator-jni/x86_64/libweartak_aster_spike.so\n"
-            f"{self.native_hash}  build/jni/arm64-v8a/libweartak_aster_spike.so\n",
+            f"{self.native_hash}  build/jni/arm64-v8a/libweartak_aster_spike.so\n"
+            f"{self.armv7_hash}  build/jni/armeabi-v7a/libweartak_aster_spike.so\n",
         )
         return directory
+
+    def fixture_tool(self, command):
+        if command[1] == "sign":
+            shutil.copyfile(command[-1], command[command.index("--out") + 1])
+            self.assertIn("env:RELEASE_STORE_PASSWORD", command)
+            self.assertNotIn(ENV["RELEASE_STORE_PASSWORD"], command)
+            return ""
+        if command[1] == "verify":
+            return self.certificates
+        name = Path(command[-1]).name
+        identity = (
+            ("com.weartak.aster.eval", "1", "0.1-evaluation") if name.startswith("aster-pilot-peer")
+            else ("com.weartak.plugin.aster.hosttest", "1", "0.1.0-test") if name.startswith("aster-sdk-host")
+            else self.identity
+        )
+        return "package: name='%s' versionCode='%s' versionName='%s'\n" % identity
 
     def test_modified_input_fails_before_any_signing(self):
         directory = self.prepare_inputs()
@@ -131,24 +155,42 @@ class QualificationTest(unittest.TestCase):
                 qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)
             tools.assert_not_called()
 
-    def test_arm64_input_and_native_hash_are_required_before_signing(self):
-        self.prepare_inputs()
-        arm_apk = self.root / "build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-p5.apk"
-        arm_apk.write_bytes(b"substitution")
-        with patch.object(qualification, "run") as tools:
-            with self.assertRaises(qualification.QualificationError):
-                qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)
-            tools.assert_not_called()
+    def test_arm_inputs_and_native_hashes_are_required_before_signing(self):
+        for label, abi in (("arm64", "arm64-v8a"), ("armv7", "armeabi-v7a")):
+            with self.subTest(abi=abi, case="modified input"):
+                self.prepare_inputs()
+                arm_apk = self.root / f"build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-{label}-p5.apk"
+                arm_apk.write_bytes(b"substitution")
+                with patch.object(qualification, "run") as tools:
+                    with self.assertRaises(qualification.QualificationError):
+                        qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)
+                    tools.assert_not_called()
 
+            with self.subTest(abi=abi, case="missing native checksum"):
+                self.prepare_inputs()
+                native_manifest = self.root / "build/native-inputs.sha256"
+                native_manifest.write_text("".join(
+                    line for line in native_manifest.read_text().splitlines(keepends=True)
+                    if f"build/jni/{abi}/" not in line
+                ))
+                with patch.object(qualification, "run") as tools:
+                    with self.assertRaises(qualification.QualificationError):
+                        qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)
+                    tools.assert_not_called()
+
+    def test_armv7_payload_cannot_substitute_arm64_bytes_before_signing(self):
         self.prepare_inputs()
-        native_manifest = self.root / "build/native-inputs.sha256"
-        native_manifest.write_text(
-            f"{self.native_hash}  build/emulator-jni/x86_64/libweartak_aster_spike.so\n",
-        )
-        with patch.object(qualification, "run") as tools:
-            with self.assertRaises(qualification.QualificationError):
+        apk = self.root / "build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-armv7-p5.apk"
+        self.write_apk(apk, abi="armeabi-v7a")
+        manifest = self.root / "build/qualification-inputs.sha256"
+        records = qualification.hashes(manifest)
+        records["build/qualification-inputs/" + apk.name] = qualification.digest(apk)
+        manifest.write_text("".join(f"{digest}  {name}\n" for name, digest in records.items()))
+
+        with patch.object(qualification, "run", side_effect=self.fixture_tool) as tools:
+            with self.assertRaisesRegex(qualification.QualificationError, "substituted.*native library"):
                 qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)
-            tools.assert_not_called()
+        self.assertTrue(all(call.args[0][1] != "sign" for call in tools.call_args_list))
 
     def test_wrong_input_package_fails_before_signing(self):
         self.prepare_inputs()
@@ -162,26 +204,10 @@ class QualificationTest(unittest.TestCase):
     def test_fixture_packaging_preserves_hashes_and_marks_nonpublishing(self):
         self.prepare_inputs()
 
-        def fake_tool(command):
-            if command[1] == "sign":
-                shutil.copyfile(command[-1], command[command.index("--out") + 1])
-                self.assertIn("env:RELEASE_STORE_PASSWORD", command)
-                self.assertNotIn(ENV["RELEASE_STORE_PASSWORD"], command)
-                return ""
-            if command[1] == "verify":
-                return self.certificates
-            name = Path(command[-1]).name
-            identity = (
-                ("com.weartak.aster.eval", "1", "0.1-evaluation") if name.startswith("aster-pilot-peer")
-                else ("com.weartak.plugin.aster.hosttest", "1", "0.1.0-test") if name.startswith("aster-sdk-host")
-                else self.identity
-            )
-            return "package: name='%s' versionCode='%s' versionName='%s'\n" % identity
-
-        with patch.object(qualification, "run", side_effect=fake_tool), patch("builtins.print"):
+        with patch.object(qualification, "run", side_effect=self.fixture_tool), patch("builtins.print"):
             qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)
         outputs = list((self.root / qualification.OUTPUT).glob("*.apk"))
-        self.assertEqual(4, len(outputs))
+        self.assertEqual(5, len(outputs))
         for apk in outputs:
             record = json.loads(apk.with_name(apk.name + ".provenance.json").read_text())
             self.assertEqual(qualification.digest(apk), record["sha256"])
@@ -191,6 +217,10 @@ class QualificationTest(unittest.TestCase):
             self.assertFalse(record["watch_installation"])
             if "arm64-" in apk.name:
                 self.assertEqual("arm64-v8a", record["abi"])
+            elif "armv7-" in apk.name:
+                self.assertEqual("armeabi-v7a", record["abi"])
+                with zipfile.ZipFile(apk) as archive:
+                    self.assertEqual(self.armv7_library, archive.read("lib/armeabi-v7a/libweartak_aster_spike.so"))
 
 
 if __name__ == "__main__":

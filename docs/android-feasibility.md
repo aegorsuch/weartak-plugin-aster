@@ -1431,10 +1431,13 @@ package/version identities and native bytes before re-signing with existing
 protected signing inputs. It then verifies the exact pinned canonical core
 certificate, package/version, exact ABI/native bytes and Aster legal assets.
 Existing synthetic emulator fixtures remain x86_64-only. The protected job
-additionally builds and signs a separate ARM64 Aster plugin APK, using the
-validated `build/jni/arm64-v8a` library. Its Gradle ABI override is restricted
-to the explicit `:app:assembleDebug` qualification task; production
-signing/ABI packaging remains unchanged.
+additionally builds and signs separate ARM64 and ARMv7 Aster plugin APKs,
+using the validated `build/jni/arm64-v8a` and `build/jni/armeabi-v7a`
+libraries respectively. Both APK inputs and native checksums are required;
+missing or substituted bytes fail before any signing. Their Gradle ABI
+override accepts only these two ABIs and only the explicit
+`:app:assembleDebug` qualification task; production signing/ABI packaging
+remains unchanged.
 
 Outputs are isolated in `build/qualification-apks`, restricted to Maintainers
 and expire after seven days. Each APK has a SHA256 and JSON provenance recording
@@ -1442,7 +1445,10 @@ source/pipeline/job, input/output hashes, certificate and qualification-only
 scope. No qualification output is published, installed on watches or advertised
 as operational. These APKs retain debug-only synthetic probes; matching signing
 does not establish actual-core integration, durable delivery or watch readiness.
-Execution still requires a separately qualified signed ARM64 core host artifact
+ARMv7 packaging is not ARMv7 execution qualification or permission to deploy
+these emulator-only debug probes on physical devices. An ARMv7-only watch
+cannot use the ARM64 APK. Execution still requires a separately qualified,
+matching-ABI signed Core host with the required authenticated identity API,
 on compatible, authorized disposable emulator hardware. Core protected
 pipeline 1858806, job 7914116, produced an ARM64-only qualification APK at
 source `a169b7fd6c96ac7390d06b30ee597db9501b9b1d`, with SHA256

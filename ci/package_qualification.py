@@ -112,8 +112,9 @@ def package(root, tools, state, env):
     native = hashes(root / "build/native-inputs.sha256")
     native_x86_64 = native.get("build/emulator-jni/x86_64/libweartak_aster_spike.so")
     native_arm64 = native.get("build/jni/arm64-v8a/libweartak_aster_spike.so")
-    if native_x86_64 is None or native_arm64 is None:
-        raise QualificationError("Missing validated emulator or ARM64 native checksum.")
+    native_armv7 = native.get("build/jni/armeabi-v7a/libweartak_aster_spike.so")
+    if native_x86_64 is None or native_arm64 is None or native_armv7 is None:
+        raise QualificationError("Missing validated emulator, ARM64 or ARMv7 native checksum.")
     iid = state["pipeline_iid"]
     specs = [
         (f"build/emulator-apks/WearTAK-Plugin-Aster-0.1.0-evaluation-p{iid}.apk",
@@ -126,6 +127,9 @@ def package(root, tools, state, env):
         (f"build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-p{iid}.apk",
          f"WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-qualification-p{iid}.apk",
          ("com.weartak.plugin.aster", iid, "0.1.0-evaluation"), native_arm64, "arm64-v8a"),
+        (f"build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-armv7-p{iid}.apk",
+         f"WearTAK-Plugin-Aster-0.1.0-evaluation-armv7-qualification-p{iid}.apk",
+         ("com.weartak.plugin.aster", iid, "0.1.0-evaluation"), native_armv7, "armeabi-v7a"),
     ]
     for name in ("WEARTAK_RELEASE_KEYSTORE_FILE", "RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD"):
         if not env.get(name):

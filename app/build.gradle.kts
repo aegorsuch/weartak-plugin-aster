@@ -7,11 +7,11 @@ val bindPluginPermission = providers.gradleProperty("asterBindPluginPermission")
     .orElse("com.weartak.plugin.permission.BIND_PLUGIN")
 val qualificationAbi = providers.gradleProperty("asterQualificationAbi").orNull
 if (qualificationAbi != null && (
-        qualificationAbi != "arm64-v8a" ||
+        qualificationAbi !in setOf("arm64-v8a", "armeabi-v7a") ||
             gradle.startParameter.taskNames != listOf(":app:assembleDebug")
         )
 ) {
-    error("asterQualificationAbi is restricted to arm64-v8a for :app:assembleDebug.")
+    error("asterQualificationAbi is restricted to arm64-v8a or armeabi-v7a for :app:assembleDebug.")
 }
 
 android {

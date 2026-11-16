@@ -188,6 +188,8 @@ signed-emulator-qualification:
     - bash gradlew --no-daemon --console=plain :app:assembleDebug "-PasterJniLibsDir=$CI_PROJECT_DIR/build/jni" -PasterQualificationAbi=arm64-v8a
     - mkdir -p build/qualification-inputs
     - cp app/build/outputs/apk/debug/app-debug.apk "build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-p${CI_PIPELINE_IID}.apk"
+    - bash gradlew --no-daemon --console=plain :app:assembleDebug "-PasterJniLibsDir=$CI_PROJECT_DIR/build/jni" -PasterQualificationAbi=armeabi-v7a
+    - cp app/build/outputs/apk/debug/app-debug.apk "build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-armv7-p${CI_PIPELINE_IID}.apk"
     - sha256sum build/qualification-inputs/*.apk > build/qualification-inputs.sha256
     - python3 ci/package_qualification.py
   after_script:
