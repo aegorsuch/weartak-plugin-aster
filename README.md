@@ -1,4 +1,4 @@
-# WearTAK Plugin Aster
+# Aster
 
 ## What it includes
 
