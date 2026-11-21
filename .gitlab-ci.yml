@@ -21,6 +21,7 @@ stages:
   - native
   - validate
   - release
+  - source-sync
   - publish
 
 .android:
@@ -202,6 +203,21 @@ signed-emulator-qualification:
       - build/qualification-apks/
   rules:
     - if: '$CI_SERVER_HOST == "git.tak.gov" && $CI_PROJECT_PATH == "weartak-plugins/weartak-plugin-aster" && $CI_COMMIT_BRANCH == "main" && $CI_DEFAULT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true" && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api") && $ASTER_SIGNED_QUALIFICATION == "true"'
+
+sync-github-source:
+  stage: source-sync
+  image:
+    name: alpine/git:v2.49.1
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+  dependencies: []
+  resource_group: aster-github-source
+  interruptible: false
+  script:
+    - sh ci/sync_github.sh
+  rules:
+    - if: '$CI_SERVER_HOST == "git.tak.gov" && $CI_PROJECT_ID == "6988" && $CI_PROJECT_PATH == "weartak-plugins/weartak-plugin-aster" && $CI_COMMIT_BRANCH == "main" && $CI_DEFAULT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_PIPELINE_SOURCE == "push"'
 
 publish-github-evaluation:
   stage: publish
