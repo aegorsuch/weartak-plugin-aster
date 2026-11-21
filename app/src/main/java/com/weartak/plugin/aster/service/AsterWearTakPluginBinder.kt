@@ -56,7 +56,7 @@ class AsterWearTakPluginBinder(
 
     override fun getPluginInfo() = PluginInfoParcel(
         pluginId = BuildConfig.APPLICATION_ID,
-        displayName = "WearTAK Aster Evaluation",
+        displayName = "Aster",
         versionName = BuildConfig.VERSION_NAME,
         packageName = BuildConfig.APPLICATION_ID,
         description = "Experimental Aster Event persistence through the WearTAK plugin SDK.",
