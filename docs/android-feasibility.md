@@ -1082,9 +1082,9 @@ run against each debug/release SDK AAR: discovery and callback-based missing
 fixture/native failures; legacy/V2 start; and rejection before start, after
 stop, and after shutdown; plus hosted error projection and a multibyte
 subtitle budget. The JNI-unavailable case is intentional on the JVM.
-Eleven Python contracts cover read-only auth preflight and its exact repository
+Python contracts cover read-only auth preflight and its exact repository
 endpoint, publication gates, artifact/provenance tampering,
-prerelease-only publication after download verification, non-owned release
+stable evaluation publication after download verification, non-owned release
 protection, stale pipelines, credential-safe HTTPS redirects, and dependency
 notice collection. Both app and test-host lint complete with no errors;
 existing launcher/target-SDK warnings are not changed.
@@ -1132,10 +1132,12 @@ patterns, with a deliberately separate evaluation channel:
   Aster repository Contents:write, and an administrator-created fixed
   `TAK.gov-Forge-CI-CD-Evaluation` anchor tag on the mirror. It never pushes
   or changes source refs. Publication stays a draft until uploaded APK bytes
-  are downloaded and verified; it always remains a prerelease, never latest.
-  Existing assets are retained, and foreign/stable releases or same-pipeline
-  substitutions are refused. Release text discloses that fixed-tag source
-  archives may differ from the authoritative canonical source SHA.
+  are downloaded and verified. It publishes the evaluation artifact as a
+  stable GitHub release for marketplace discovery without changing an
+  existing release's latest setting. Existing assets are retained, and
+  foreign or prerelease entries and same-pipeline substitutions are refused.
+  Release text discloses that fixed-tag source archives may differ from the
+  authoritative canonical source SHA.
 
 At configuration time the group exposed the required signing variable names,
 but actual key validity is established only by the protected signing job.

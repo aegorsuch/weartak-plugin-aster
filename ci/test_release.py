@@ -135,18 +135,30 @@ class ReleaseTest(unittest.TestCase):
             request.full_url,
         )
 
-    def test_publication_stays_draft_until_download_verified_and_is_always_prerelease(self):
+    def test_publication_stays_draft_until_download_verified_and_is_stable(self):
         api = FakeGitHub(self.apk, self.digest)
         release.publish(api, STATE, self.apk, self.digest)
         self.assertEqual(("POST", "releases"), api.writes[0][:2])
         self.assertTrue(api.writes[0][2]["draft"])
-        self.assertTrue(api.writes[0][2]["prerelease"])
+        self.assertFalse(api.writes[0][2]["prerelease"])
         final = api.writes[-1]
         self.assertEqual(("PATCH", "releases/123"), final[:2])
         self.assertFalse(final[2]["draft"])
-        self.assertTrue(final[2]["prerelease"])
-        self.assertEqual("false", final[2]["make_latest"])
+        self.assertFalse(final[2]["prerelease"])
+        self.assertNotIn("make_latest", final[2])
         self.assertIn("Not a working WearTAK transport", final[2]["body"])
+
+    def test_owned_stable_release_is_updated_without_changing_latest_policy(self):
+        api = FakeGitHub(self.apk, self.digest, self.existing(
+            pipeline_iid=4, source_sha="a" * 40, sha256="1" * 64,
+        ))
+        release.publish(api, STATE, self.apk, self.digest)
+        final = api.writes[-1]
+        self.assertEqual(("PATCH", "releases/123"), final[:2])
+        self.assertFalse(final[2]["prerelease"])
+        self.assertNotIn("make_latest", final[2])
+        self.assertIn(f'"pipeline_iid": {STATE["pipeline_iid"]}', final[2]["body"])
+        self.assertIn(self.digest, final[2]["body"])
 
     def test_corrupt_remote_download_does_not_publish_or_delete_any_assets(self):
         api = FakeGitHub(self.apk, self.digest)
@@ -155,10 +167,14 @@ class ReleaseTest(unittest.TestCase):
             release.publish(api, STATE, self.apk, self.digest)
         self.assertFalse(any(method in ("PATCH", "DELETE") for method, _, _ in api.writes))
 
-    def test_unmanaged_or_stable_release_is_never_overwritten(self):
+    def test_unmanaged_or_prerelease_is_never_overwritten(self):
+        owned = self.existing()
         for existing in (
-            {"tag_name": release.TAG, "prerelease": True, "body": "user-authored release"},
-            self.existing(prerelease=False),
+            {"tag_name": release.TAG, "prerelease": False, "body": "user-authored release"},
+            self.existing(prerelease=True),
+            {**owned, "tag_name": "another-tag"},
+            {"id": 123, "tag_name": release.TAG, "body": owned["body"]},
+            {**owned, "body": owned["body"] + owned["body"]},
         ):
             api = FakeGitHub(self.apk, self.digest, existing)
             with self.assertRaises(release.PublishError):
@@ -186,7 +202,7 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(release.PublishError):
             handler.redirect_request(request, None, 302, "Found", {}, "http://storage.example/asset")
 
-    def existing(self, prerelease=True, **changes):
+    def existing(self, prerelease=False, **changes):
         state = {**STATE, "sha256": self.digest, **changes}
         return {
             "id": 123, "tag_name": release.TAG, "prerelease": prerelease,

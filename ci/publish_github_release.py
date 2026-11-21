@@ -1,4 +1,4 @@
-"""Mirror only verified canonical Aster evaluation APKs; never a stable release."""
+"""Mirror verified canonical Aster evaluation APKs to the approved stable release."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import hashlib
 import json
@@ -155,8 +155,8 @@ def publish(api, state, apk, digest):
     release = api.request("GET", f"releases/tags/{TAG}", missing_ok=True)
     if release:
         markers = re.findall(rf"<!-- {MARKER} (.*?) -->", release.get("body") or "")
-        if len(markers) != 1 or release.get("tag_name") != TAG or release.get("prerelease") is not True:
-            raise PublishError("Existing release is not an automation-owned evaluation prerelease.")
+        if len(markers) != 1 or release.get("tag_name") != TAG or release.get("prerelease") is not False:
+            raise PublishError("Existing release is not the automation-owned stable evaluation release.")
         previous = json.loads(markers[0])
         if not isinstance(previous, dict) or type(previous.get("pipeline_iid")) is not int:
             raise PublishError("Invalid previous release provenance.")
@@ -182,7 +182,7 @@ def publish(api, state, apk, digest):
     if release is None:
         release = api.request("POST", "releases", {
             "tag_name": TAG, "name": "TAK.gov Aster evaluation", "body": body,
-            "draft": True, "prerelease": True, "make_latest": "false",
+            "draft": True, "prerelease": False,
         })
     release_id = release["id"]
     matches = [item for item in api.assets(release_id) if item.get("name") == apk.name]
@@ -201,9 +201,9 @@ def publish(api, state, apk, digest):
         raise PublishError("Uploaded APK failed size/SHA256 verification; previous assets retained.")
     api.request("PATCH", f"releases/{release_id}", {
         "name": f"TAK.gov Aster evaluation (0.1.0-evaluation-p{state['pipeline_iid']})",
-        "body": body, "draft": False, "prerelease": True, "make_latest": "false",
+        "body": body, "draft": False, "prerelease": False,
     })
-    print(f"Verified evaluation prerelease: https://github.com/{REPO}/releases/tag/{TAG}")
+    print(f"Verified evaluation release: https://github.com/{REPO}/releases/tag/{TAG}")
 
 
 def main():
