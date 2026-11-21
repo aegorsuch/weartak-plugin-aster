@@ -1128,14 +1128,22 @@ patterns, with a deliberately separate evaluation channel:
   with checksum and source/pipeline/job/signer provenance.
   Version code uses the project pipeline IID. This is not a production
   version bump or operational-readiness assertion.
-- GitHub mirroring requires masked/protected `ASTER_GITHUB_TOKEN` with
+- Source mirroring runs on protected canonical `main` push pipelines after the
+  signed release succeeds and before publishing. It requires protected
+  `ASTER_GITHUB_SYNC_ENABLED=true`, the GitLab job token, and the same
+  masked/protected Aster GitHub token. The checkout must match current TAK.gov
+  `main`; the job pushes only that commit to GitHub `main` without force or
+  tags and verifies the remote ref. A divergent mirror or checkout that no
+  longer matches `main` at verification fails the job.
+- GitHub release publishing requires masked/protected `ASTER_GITHUB_TOKEN` with
   Aster repository Contents:write, and an administrator-created fixed
-  `TAK.gov-Forge-CI-CD-Evaluation` anchor tag on the mirror. It never pushes
-  or changes source refs. Publication stays a draft until uploaded APK bytes
-  are downloaded and verified. It publishes the evaluation artifact as a
-  stable GitHub release for marketplace discovery without changing an
-  existing release's latest setting. Existing assets are retained, and
-  foreign or prerelease entries and same-pipeline substitutions are refused.
+  `TAK.gov-Forge-CI-CD-Evaluation` anchor tag on the mirror. The release
+  publisher never pushes or changes source refs. Publication stays a draft
+  until uploaded APK bytes are downloaded and verified. It publishes the
+  evaluation artifact as a stable GitHub release for marketplace discovery
+  without changing an existing release's latest setting. Existing assets are
+  retained, and foreign or prerelease entries and same-pipeline substitutions
+  are refused.
   Release text discloses that fixed-tag source archives may differ from the
   authoritative canonical source SHA.
 
