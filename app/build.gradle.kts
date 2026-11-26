@@ -23,7 +23,7 @@ android {
         minSdk = 30
         targetSdk = 34
         versionCode = providers.environmentVariable("CI_PIPELINE_IID").orElse("1").get().toInt()
-        versionName = "0.1.0-evaluation"
+        versionName = "5.9.0"
         manifestPlaceholders["bindPluginPermission"] = bindPluginPermission.get()
         if (qualificationAbi != null) {
             ndk {

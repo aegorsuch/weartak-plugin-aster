@@ -119,7 +119,7 @@ def configuration(env):
 
 
 def artifact(root, state):
-    name = f"WearTAK-Plugin-Aster-0.1.0-evaluation-p{state['pipeline_iid']}.apk"
+    name = f"WearTAK-Plugin-Aster-5.9.0-p{state['pipeline_iid']}.apk"
     directory = root / OUTPUT
     apk = directory / name
     if list(directory.glob("*.apk")) != [apk] or apk.is_symlink() or not apk.is_file():
@@ -131,7 +131,7 @@ def artifact(root, state):
         line.split("=", 1) for line in (directory / f"{name}.provenance.txt").read_text().splitlines()
     )
     expected = dict(state, pipeline_iid=str(state["pipeline_iid"]),
-                    package="com.weartak.plugin.aster", version_name="0.1.0-evaluation",
+                    package="com.weartak.plugin.aster", version_name="5.9.0",
                     version_code=str(state["pipeline_iid"]), signer_sha256=SIGNER,
                     channel="evaluation")
     if any(provenance.get(key) != str(value) for key, value in expected.items()):
@@ -200,7 +200,7 @@ def publish(api, state, apk, digest):
             or api.download_digest(uploaded["id"]) != (size, digest)):
         raise PublishError("Uploaded APK failed size/SHA256 verification; previous assets retained.")
     api.request("PATCH", f"releases/{release_id}", {
-        "name": f"TAK.gov Aster evaluation (0.1.0-evaluation-p{state['pipeline_iid']})",
+        "name": f"TAK.gov Aster evaluation (5.9.0-p{state['pipeline_iid']})",
         "body": body, "draft": False, "prerelease": False,
     })
     print(f"Verified evaluation release: https://github.com/{REPO}/releases/tag/{TAG}")

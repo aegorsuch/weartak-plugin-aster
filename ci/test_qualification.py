@@ -43,7 +43,7 @@ class QualificationTest(unittest.TestCase):
         self.apk = self.root / "fixture.apk"
         self.write_apk(self.apk)
         self.certificates = f"Signer #1 certificate SHA-256 digest: {qualification.SIGNER}\n"
-        self.identity = ("com.weartak.plugin.aster", "5", "0.1.0-evaluation")
+        self.identity = ("com.weartak.plugin.aster", "5", "5.9.0")
         self.badging = "package: name='%s' versionCode='%s' versionName='%s'\n" % self.identity
 
     def write_apk(self, path, native=True, abi="x86_64", library=None):
@@ -80,7 +80,8 @@ class QualificationTest(unittest.TestCase):
         with patch.object(qualification, "run", side_effect=[self.certificates, self.badging]):
             qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash, "x86_64")
         for identity, native_hash in (
-            (("wrong.package", "5", "0.1.0-evaluation"), self.native_hash),
+            (("wrong.package", "5", "5.9.0"), self.native_hash),
+            (("com.weartak.plugin.aster", "5", "0.1.0-evaluation"), self.native_hash),
             (self.identity, "0" * 64),
             (self.identity, None),
         ):
@@ -105,7 +106,7 @@ class QualificationTest(unittest.TestCase):
     def prepare_inputs(self):
         directory = self.root / "build/emulator-apks"
         directory.mkdir(parents=True, exist_ok=True)
-        names = ("WearTAK-Plugin-Aster-0.1.0-evaluation-p5.apk", "aster-pilot-peer.apk", "aster-sdk-host-probe.apk")
+        names = ("WearTAK-Plugin-Aster-5.9.0-p5.apk", "aster-pilot-peer.apk", "aster-sdk-host-probe.apk")
         records = []
         for name in names:
             path = directory / name
@@ -114,10 +115,10 @@ class QualificationTest(unittest.TestCase):
         (self.root / "build/emulator-apks.sha256").write_text("".join(records))
         arm_directory = self.root / "build/qualification-inputs"
         arm_directory.mkdir(exist_ok=True)
-        arm_name = "WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-p5.apk"
+        arm_name = "WearTAK-Plugin-Aster-5.9.0-arm64-p5.apk"
         arm_apk = arm_directory / arm_name
         self.write_apk(arm_apk, abi="arm64-v8a")
-        armv7_name = "WearTAK-Plugin-Aster-0.1.0-evaluation-armv7-p5.apk"
+        armv7_name = "WearTAK-Plugin-Aster-5.9.0-armv7-p5.apk"
         armv7_apk = arm_directory / armv7_name
         self.write_apk(armv7_apk, abi="armeabi-v7a", library=self.armv7_library)
         (self.root / "build/qualification-inputs.sha256").write_text(
@@ -159,7 +160,7 @@ class QualificationTest(unittest.TestCase):
         for label, abi in (("arm64", "arm64-v8a"), ("armv7", "armeabi-v7a")):
             with self.subTest(abi=abi, case="modified input"):
                 self.prepare_inputs()
-                arm_apk = self.root / f"build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-{label}-p5.apk"
+                arm_apk = self.root / f"build/qualification-inputs/WearTAK-Plugin-Aster-5.9.0-{label}-p5.apk"
                 arm_apk.write_bytes(b"substitution")
                 with patch.object(qualification, "run") as tools:
                     with self.assertRaises(qualification.QualificationError):
@@ -180,7 +181,7 @@ class QualificationTest(unittest.TestCase):
 
     def test_armv7_payload_cannot_substitute_arm64_bytes_before_signing(self):
         self.prepare_inputs()
-        apk = self.root / "build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-armv7-p5.apk"
+        apk = self.root / "build/qualification-inputs/WearTAK-Plugin-Aster-5.9.0-armv7-p5.apk"
         self.write_apk(apk, abi="armeabi-v7a")
         manifest = self.root / "build/qualification-inputs.sha256"
         records = qualification.hashes(manifest)
@@ -195,7 +196,7 @@ class QualificationTest(unittest.TestCase):
     def test_wrong_input_package_fails_before_signing(self):
         self.prepare_inputs()
         with patch.object(qualification, "run", side_effect=[
-            "", "package: name='wrong.package' versionCode='5' versionName='0.1.0-evaluation'\n",
+            "", "package: name='wrong.package' versionCode='5' versionName='5.9.0'\n",
         ]) as tools:
             with self.assertRaises(qualification.QualificationError):
                 qualification.package(self.root, Path("tools"), qualification.configuration(ENV), ENV)

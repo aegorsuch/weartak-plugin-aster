@@ -58,7 +58,7 @@ class ReleaseTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         output = self.root / release.OUTPUT
         output.mkdir(parents=True)
-        self.apk = output / "WearTAK-Plugin-Aster-0.1.0-evaluation-p5.apk"
+        self.apk = output / "WearTAK-Plugin-Aster-5.9.0-p5.apk"
         self.apk.write_bytes(b"synthetic publisher fixture, not an APK")
         self.digest = hashlib.sha256(self.apk.read_bytes()).hexdigest()
         self.apk.with_name(self.apk.name + ".sha256").write_text(
@@ -66,7 +66,7 @@ class ReleaseTest(unittest.TestCase):
         )
         self.apk.with_name(self.apk.name + ".provenance.txt").write_text(
             f"source_sha={STATE['source_sha']}\npipeline_id=10\npipeline_iid=5\njob_id=20\n"
-            "package=com.weartak.plugin.aster\nversion_name=0.1.0-evaluation\nversion_code=5\n"
+            "package=com.weartak.plugin.aster\nversion_name=5.9.0\nversion_code=5\n"
             f"signer_sha256={release.SIGNER}\nchannel=evaluation\n",
         )
 
@@ -109,6 +109,12 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(release.PublishError):
             release.artifact(self.root, STATE)
 
+    def test_previous_version_provenance_is_rejected(self):
+        provenance = self.apk.with_name(self.apk.name + ".provenance.txt")
+        provenance.write_text(provenance.read_text().replace("version_name=5.9.0", "version_name=0.1.0-evaluation"))
+        with self.assertRaises(release.PublishError):
+            release.artifact(self.root, STATE)
+
     def test_auth_preflight_does_not_read_artifacts_or_publish(self):
         api = FakeGitHub(self.apk, self.digest)
         with (
@@ -146,6 +152,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(final[2]["draft"])
         self.assertFalse(final[2]["prerelease"])
         self.assertNotIn("make_latest", final[2])
+        self.assertEqual("TAK.gov Aster evaluation (5.9.0-p5)", final[2]["name"])
         self.assertIn("Not a working WearTAK transport", final[2]["body"])
 
     def test_owned_stable_release_is_updated_without_changing_latest_policy(self):

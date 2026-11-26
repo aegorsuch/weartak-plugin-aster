@@ -128,7 +128,7 @@ validate-plugin:
     - bash gradlew --no-daemon --console=plain :app:assembleDebug :app:lintDebug :app:lintRelease :integration-test-host:assembleDebug :integration-test-host:lintDebug :spike:runtime:lintDebug "-PasterJniLibsDir=$CI_PROJECT_DIR/build/jni"
     - bash gradlew --no-daemon --console=plain :app:assembleDebug :spike:runtime:assembleDebug "-PasterJniLibsDir=$CI_PROJECT_DIR/build/emulator-jni"
     - mkdir -p build/emulator-apks
-    - cp app/build/outputs/apk/debug/app-debug.apk "build/emulator-apks/WearTAK-Plugin-Aster-0.1.0-evaluation-p${CI_PIPELINE_IID}.apk"
+    - cp app/build/outputs/apk/debug/app-debug.apk "build/emulator-apks/WearTAK-Plugin-Aster-5.9.0-p${CI_PIPELINE_IID}.apk"
     - cp spike/runtime/build/outputs/apk/debug/runtime-debug.apk build/emulator-apks/aster-pilot-peer.apk
     - cp integration-test-host/build/outputs/apk/debug/integration-test-host-debug.apk build/emulator-apks/aster-sdk-host-probe.apk
     - sha256sum build/emulator-apks/*.apk > build/emulator-apks.sha256
@@ -188,9 +188,9 @@ signed-emulator-qualification:
     - sha256sum --check build/native-inputs.sha256
     - bash gradlew --no-daemon --console=plain :app:assembleDebug "-PasterJniLibsDir=$CI_PROJECT_DIR/build/jni" -PasterQualificationAbi=arm64-v8a
     - mkdir -p build/qualification-inputs
-    - cp app/build/outputs/apk/debug/app-debug.apk "build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-p${CI_PIPELINE_IID}.apk"
+    - cp app/build/outputs/apk/debug/app-debug.apk "build/qualification-inputs/WearTAK-Plugin-Aster-5.9.0-arm64-p${CI_PIPELINE_IID}.apk"
     - bash gradlew --no-daemon --console=plain :app:assembleDebug "-PasterJniLibsDir=$CI_PROJECT_DIR/build/jni" -PasterQualificationAbi=armeabi-v7a
-    - cp app/build/outputs/apk/debug/app-debug.apk "build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-armv7-p${CI_PIPELINE_IID}.apk"
+    - cp app/build/outputs/apk/debug/app-debug.apk "build/qualification-inputs/WearTAK-Plugin-Aster-5.9.0-armv7-p${CI_PIPELINE_IID}.apk"
     - sha256sum build/qualification-inputs/*.apk > build/qualification-inputs.sha256
     - python3 ci/package_qualification.py
   after_script:

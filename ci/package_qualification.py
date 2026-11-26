@@ -117,19 +117,19 @@ def package(root, tools, state, env):
         raise QualificationError("Missing validated emulator, ARM64 or ARMv7 native checksum.")
     iid = state["pipeline_iid"]
     specs = [
-        (f"build/emulator-apks/WearTAK-Plugin-Aster-0.1.0-evaluation-p{iid}.apk",
-         f"WearTAK-Plugin-Aster-0.1.0-evaluation-qualification-p{iid}.apk",
-         ("com.weartak.plugin.aster", iid, "0.1.0-evaluation"), native_x86_64, "x86_64"),
+        (f"build/emulator-apks/WearTAK-Plugin-Aster-5.9.0-p{iid}.apk",
+         f"WearTAK-Plugin-Aster-5.9.0-qualification-p{iid}.apk",
+         ("com.weartak.plugin.aster", iid, "5.9.0"), native_x86_64, "x86_64"),
         (f"build/emulator-apks/aster-pilot-peer.apk", f"aster-pilot-peer-qualification-p{iid}.apk",
          ("com.weartak.aster.eval", "1", "0.1-evaluation"), native_x86_64, "x86_64"),
         (f"build/emulator-apks/aster-sdk-host-probe.apk", f"aster-sdk-host-probe-qualification-p{iid}.apk",
          ("com.weartak.plugin.aster.hosttest", "1", "0.1.0-test"), None, None),
-        (f"build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-p{iid}.apk",
-         f"WearTAK-Plugin-Aster-0.1.0-evaluation-arm64-qualification-p{iid}.apk",
-         ("com.weartak.plugin.aster", iid, "0.1.0-evaluation"), native_arm64, "arm64-v8a"),
-        (f"build/qualification-inputs/WearTAK-Plugin-Aster-0.1.0-evaluation-armv7-p{iid}.apk",
-         f"WearTAK-Plugin-Aster-0.1.0-evaluation-armv7-qualification-p{iid}.apk",
-         ("com.weartak.plugin.aster", iid, "0.1.0-evaluation"), native_armv7, "armeabi-v7a"),
+        (f"build/qualification-inputs/WearTAK-Plugin-Aster-5.9.0-arm64-p{iid}.apk",
+         f"WearTAK-Plugin-Aster-5.9.0-arm64-qualification-p{iid}.apk",
+         ("com.weartak.plugin.aster", iid, "5.9.0"), native_arm64, "arm64-v8a"),
+        (f"build/qualification-inputs/WearTAK-Plugin-Aster-5.9.0-armv7-p{iid}.apk",
+         f"WearTAK-Plugin-Aster-5.9.0-armv7-qualification-p{iid}.apk",
+         ("com.weartak.plugin.aster", iid, "5.9.0"), native_armv7, "armeabi-v7a"),
     ]
     for name in ("WEARTAK_RELEASE_KEYSTORE_FILE", "RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD"):
         if not env.get(name):

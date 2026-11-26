@@ -25,7 +25,7 @@ test "$SIGNERS" = "$EXPECTED"
 BADGING=$("$TOOLS/aapt" dump badging "$APK")
 PACKAGE=$(printf '%s\n' "$BADGING" | sed -n '1p')
 case "$PACKAGE" in
-    "package: name='com.weartak.plugin.aster' versionCode='$CI_PIPELINE_IID' versionName='0.1.0-evaluation'"*) ;;
+    "package: name='com.weartak.plugin.aster' versionCode='$CI_PIPELINE_IID' versionName='5.9.0'"*) ;;
     *) echo "Unexpected release package identity/version." >&2; exit 1 ;;
 esac
 for ABI in armeabi-v7a arm64-v8a; do
@@ -36,13 +36,13 @@ unzip -Z1 "$APK" | grep -Fx assets/legal/native-dependencies/inventory.json >/de
 OUTPUT="$ROOT/app/build/outputs/aster/release"
 test ! -e "$OUTPUT"
 mkdir -p "$OUTPUT"
-NAME="WearTAK-Plugin-Aster-0.1.0-evaluation-p$CI_PIPELINE_IID.apk"
+NAME="WearTAK-Plugin-Aster-5.9.0-p$CI_PIPELINE_IID.apk"
 cp "$APK" "$OUTPUT/$NAME"
 cp "$ROOT/build/native-inputs.sha256" "$OUTPUT/native-inputs.sha256"
 (
     cd "$OUTPUT"
     sha256sum "$NAME" > "$NAME.sha256"
 )
-printf 'source_sha=%s\npipeline_id=%s\npipeline_iid=%s\njob_id=%s\npackage=com.weartak.plugin.aster\nversion_name=0.1.0-evaluation\nversion_code=%s\nsigner_sha256=%s\nchannel=evaluation\n' \
+printf 'source_sha=%s\npipeline_id=%s\npipeline_iid=%s\njob_id=%s\npackage=com.weartak.plugin.aster\nversion_name=5.9.0\nversion_code=%s\nsigner_sha256=%s\nchannel=evaluation\n' \
     "$CI_COMMIT_SHA" "$CI_PIPELINE_ID" "$CI_PIPELINE_IID" "$CI_JOB_ID" "$CI_PIPELINE_IID" "$EXPECTED" > "$OUTPUT/$NAME.provenance.txt"
 echo "Verified signed evaluation artifact: $NAME (not production-ready)."
