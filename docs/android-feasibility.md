@@ -1733,3 +1733,9 @@ external host uplink, radio or proxy path throughout the synthetic run.
 Guest loopback remains available for the separate synthetic peer. No
 shared-host firewall changes or physical-watch writes are authorized by this
 stage.
+
+The pilot controller replays retained inbox Events before polling for a new
+native Event. A full inbox therefore cannot prevent replay after restart. It
+still rejects and does not acknowledge a new Event when no space remains; host
+admission does not free retained storage or prove durable recipient delivery.
+Production retention and receipt semantics remain unresolved.

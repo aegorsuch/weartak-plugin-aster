@@ -18,6 +18,11 @@ internal interface AsterPilotNode : AsterPilotSource {
     fun stop()
 }
 
+internal interface AsterPilotIngressOperations {
+    fun retainNext(): Boolean
+    fun admitRetained(host: IPluginTransportHostV1, activeSessionId: String, requireReady: () -> Unit): Int
+}
+
 /** Worker-only ingress. Callers must supply a separately authenticated host binding/session. */
 internal class AsterPilotIngress(
     private val source: AsterPilotSource,
@@ -25,7 +30,7 @@ internal class AsterPilotIngress(
     private val expectedPublisher: String,
     private val localTakUid: String,
     private val peerTakUid: String,
-) {
+) : AsterPilotIngressOperations {
     private var hostBinder: IBinder? = null
     private var sessionId: String? = null
     private val admitted = mutableSetOf<String>()
@@ -39,7 +44,7 @@ internal class AsterPilotIngress(
     }
 
     @Synchronized
-    fun retainNext(): Boolean {
+    override fun retainNext(): Boolean {
         requireWorker()
         val item = source.poll() ?: return false
         check(item.size == 4) { "Invalid native pilot delivery shape." }
@@ -54,7 +59,7 @@ internal class AsterPilotIngress(
     }
 
     @Synchronized
-    fun admitRetained(host: IPluginTransportHostV1, activeSessionId: String, requireReady: () -> Unit): Int {
+    override fun admitRetained(host: IPluginTransportHostV1, activeSessionId: String, requireReady: () -> Unit): Int {
         requireWorker()
         require(TransportValidator.id(activeSessionId)) { "Invalid host transport session." }
         requireReady()

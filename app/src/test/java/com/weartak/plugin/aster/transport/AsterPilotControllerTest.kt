@@ -54,6 +54,97 @@ class AsterPilotControllerTest {
     }
 
     @Test
+    fun retainedEventsReplayBeforeFullInboxRejectsNewNativeEvent() {
+        val operations = mutableListOf<String>()
+        val ingress = object : AsterPilotIngressOperations {
+            override fun admitRetained(
+                host: IPluginTransportHostV1,
+                activeSessionId: String,
+                requireReady: () -> Unit,
+            ): Int {
+                requireReady()
+                operations.add("replay")
+                return 1
+            }
+
+            override fun retainNext(): Boolean {
+                operations.add("poll")
+                throw IllegalStateException("Pilot inbox is full.")
+            }
+        }
+        Harness(ingress = { ingress }).use { h ->
+            h.worker {
+                h.controller.start()
+                assertThrows(IllegalStateException::class.java) { h.controller.tick() }
+            }
+            assertEquals(listOf("replay", "poll"), operations)
+            assertFalse(h.node.running)
+        }
+    }
+
+    @Test
+    fun replayRevocationPreventsPollingNewNativeEvent() {
+        var revoked = false
+        val ingress = object : AsterPilotIngressOperations {
+            override fun admitRetained(
+                host: IPluginTransportHostV1,
+                activeSessionId: String,
+                requireReady: () -> Unit,
+            ): Int {
+                requireReady()
+                revoked = true
+                return 1
+            }
+
+            override fun retainNext(): Boolean = throw AssertionError("Revoked ingress must not poll.")
+        }
+        Harness(ready = { !revoked }, ingress = { ingress }).use { h ->
+            h.worker {
+                h.controller.start()
+                assertThrows(IllegalStateException::class.java) { h.controller.tick() }
+            }
+            assertFalse(h.node.running)
+        }
+    }
+
+    @Test
+    fun fullInboxReplaysRetainedEventsBeforeRejectingNewNativeEvent() {
+        assumeTrue("Pilot inbox needs POSIX filesystem support.", "posix" in FileSystems.getDefault().supportedFileAttributeViews())
+        val publisher = "a".repeat(64)
+        val inbox = AsterPilotInbox(temporary.root.toPath().resolve("inbox"))
+        repeat(TransportContract.MAX_PENDING_MESSAGES) {
+            val message = TransportMessageParcel(
+                messageId = "retained-$it", payloadKind = TransportPayloadKind.CHAT_UTF8,
+                payload = "synthetic-only".toByteArray(), senderUid = "peer",
+                recipientUid = "local", senderCallsign = "Synthetic Peer",
+            )
+            inbox.retain(it.toString(16).padStart(64, '0'), publisher,
+                AsterPilotProtocol.logicalKey(message.messageId), AsterPilotProtocol.encode(message))
+        }
+        val next = TransportMessageParcel(
+            messageId = "overflow", payloadKind = TransportPayloadKind.CHAT_UTF8,
+            payload = "synthetic-only".toByteArray(), senderUid = "peer",
+            recipientUid = "local", senderCallsign = "Synthetic Peer",
+        )
+        Harness(enableOutbound = false) { node ->
+            AsterPilotIngress(node, inbox, publisher, "local", "peer")
+        }.use { h ->
+            h.node.next = arrayOf(
+                "b".repeat(64).toByteArray(), publisher.toByteArray(),
+                AsterPilotProtocol.logicalKey(next.messageId), AsterPilotProtocol.encode(next),
+            )
+            h.worker {
+                h.controller.start()
+                assertThrows(IllegalStateException::class.java) { h.controller.tick() }
+            }
+            assertEquals(TransportContract.MAX_PENDING_MESSAGES, h.host.received.size)
+            assertEquals(TransportContract.MAX_PENDING_MESSAGES, inbox.entries().size)
+            assertEquals(0, h.node.acknowledgments)
+            assertFalse(h.node.running)
+        }
+    }
+
+    @Test
     fun ingressNegotiatesAndRetainsBeforeAdmissionAndRevocationStopsFurtherCalls() {
         assumeTrue("Pilot inbox needs POSIX filesystem support.", "posix" in FileSystems.getDefault().supportedFileAttributeViews())
         val publisher = "a".repeat(64)
@@ -329,7 +420,7 @@ class AsterPilotControllerTest {
     private class Harness(
         enableOutbound: Boolean = true,
         ready: () -> Boolean = { true },
-        ingress: ((Node) -> AsterPilotIngress)? = null,
+        ingress: ((Node) -> AsterPilotIngressOperations)? = null,
     ) : AutoCloseable {
         val events = mutableListOf<String>()
         val node = Node(events)
