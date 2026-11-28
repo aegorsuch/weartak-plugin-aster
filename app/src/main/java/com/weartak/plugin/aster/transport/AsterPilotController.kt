@@ -18,7 +18,7 @@ internal class AsterPilotController(
     private val peerTakUid: String,
     private val callingUid: () -> Int = Binder::getCallingUid,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val ingress: AsterPilotIngress? = null,
+    private val ingress: AsterPilotIngressOperations? = null,
     private val enableOutbound: Boolean = true,
     private val ready: () -> Boolean = { true },
 ) {
@@ -87,12 +87,15 @@ internal class AsterPilotController(
             current.expireAdmissions()
             ingress?.let { pilotIngress ->
                 val id = current.activeSessionId()
-                pilotIngress.retainNext()
-                pilotIngress.admitRetained(binding.host, id) {
+                val requireReady = {
                     check(bindingActive() && current.activeSessionId() == id) {
                         "Synthetic pilot host binding was revoked."
                     }
                 }
+                pilotIngress.admitRetained(binding.host, id, requireReady)
+                requireReady()
+                pilotIngress.retainNext()
+                pilotIngress.admitRetained(binding.host, id, requireReady)
             }
         } catch (failure: Exception) {
             cleanupAfterFailure(failure)
