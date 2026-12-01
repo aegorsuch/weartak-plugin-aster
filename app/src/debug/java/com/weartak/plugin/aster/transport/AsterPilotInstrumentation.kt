@@ -144,6 +144,12 @@ class AsterPilotInstrumentation : Instrumentation() {
         ) { "Core host identity is unavailable or invalid." }
     }
 
+    internal fun requireExpectedHostPackage(packageName: String, active: Boolean) {
+        check(packageName in EXPECTED_HOST_PACKAGES && active) {
+            "The authenticated binding is not an expected active Core host."
+        }
+    }
+
     internal fun requireLoopbackPeer(bind: String, peer: String): String {
         val local = Regex("127\\.0\\.0\\.1:([0-9]{1,5})").matchEntire(bind)
         val remote = Regex("[A-Za-z0-9_-]{1,128}@127\\.0\\.0\\.1:([0-9]{1,5})=([0-9a-f]{64})")
@@ -290,9 +296,7 @@ class AsterPilotInstrumentation : Instrumentation() {
                 binding = binder.activeTransportBinding()
             }
             val lease = requireNotNull(binding)
-            check(lease.packageName == "com.aitech.weartak_civ" && lease.isActive) {
-                "The authenticated binding is not the expected Core host."
-            }
+            requireExpectedHostPackage(lease.packageName, lease.isActive)
             check(lease.host.asBinder() !is Binder) { "Core host must be a remote Binder." }
             probe(binder, lease, connectivity)
             check(lease.isActive && connectivity.activeNetwork == null) {
@@ -575,6 +579,7 @@ class AsterPilotInstrumentation : Instrumentation() {
     }
 
     private companion object {
+        val EXPECTED_HOST_PACKAGES = setOf("com.aitech.weartak_civ", "com.weartak.wearos")
         val LOCAL_UID = "L".repeat(128)
         val PEER_UID = "P".repeat(128)
     }
