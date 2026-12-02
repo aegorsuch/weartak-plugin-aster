@@ -71,6 +71,23 @@ class AsterActualHostProbeTest {
     }
 
     @Test
+    fun actualHostPackageCheckAcceptsLegacyAndRenamedProductionHostOnlyWhileActive() {
+        val probe = AsterPilotInstrumentation()
+        for (packageName in listOf("com.aitech.weartak_civ", "com.weartak.wearos")) {
+            probe.requireExpectedHostPackage(packageName, true)
+        }
+        for ((packageName, active) in listOf(
+            "com.weartak.wearos.dev" to true,
+            "com.example.untrusted" to true,
+            "com.weartak.wearos" to false,
+        )) {
+            assertThrows(IllegalStateException::class.java) {
+                probe.requireExpectedHostPackage(packageName, active)
+            }
+        }
+    }
+
+    @Test
     fun registersInboundKindsSubmitsSyntheticMessagesAndUnregisters() {
         val host = Host()
         AsterPilotInstrumentation().submitSyntheticIngress(host) {}
