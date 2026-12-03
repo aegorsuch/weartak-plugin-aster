@@ -5,6 +5,28 @@ plugins {
 
 val bindPluginPermission = providers.gradleProperty("asterBindPluginPermission")
     .orElse("com.weartak.plugin.permission.BIND_PLUGIN")
+val ciIdentityVariables = listOf(
+    "CI", "GITLAB_CI", "CI_PIPELINE_IID", "CI_PIPELINE_ID", "CI_JOB_ID",
+    "CI_COMMIT_SHA", "CI_COMMIT_SHORT_SHA"
+)
+val isCi = ciIdentityVariables.any { providers.environmentVariable(it).isPresent }
+val pipelineIid = providers.environmentVariable("CI_PIPELINE_IID").orNull
+val commitSha = providers.environmentVariable("CI_COMMIT_SHA").orNull
+val shortSha = providers.environmentVariable("CI_COMMIT_SHORT_SHA").orNull
+val ciVersionCode = if (isCi) {
+    require(pipelineIid != null && pipelineIid.matches(Regex("[1-9][0-9]*"))) {
+        "CI_PIPELINE_IID must be a positive integer."
+    }
+    require(commitSha != null && commitSha.matches(Regex("[0-9a-f]{40}"))) {
+        "CI_COMMIT_SHA must be a full lowercase SHA."
+    }
+    require(shortSha == null || shortSha == commitSha.take(8)) {
+        "CI_COMMIT_SHORT_SHA must match CI_COMMIT_SHA."
+    }
+    pipelineIid.toIntOrNull() ?: error("CI_PIPELINE_IID exceeds the Android version code range.")
+} else {
+    1
+}
 val qualificationAbi = providers.gradleProperty("asterQualificationAbi").orNull
 if (qualificationAbi != null && (
         qualificationAbi !in setOf("arm64-v8a", "armeabi-v7a") ||
@@ -22,8 +44,8 @@ android {
         applicationId = "com.weartak.plugin.aster"
         minSdk = 30
         targetSdk = 34
-        versionCode = providers.environmentVariable("CI_PIPELINE_IID").orElse("1").get().toInt()
-        versionName = "5.9.0"
+        versionCode = ciVersionCode
+        versionName = if (isCi) "5.9.0-p$pipelineIid+${commitSha!!.take(8)}" else "5.9.0"
         manifestPlaceholders["bindPluginPermission"] = bindPluginPermission.get()
         if (qualificationAbi != null) {
             ndk {
