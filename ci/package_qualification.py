@@ -37,6 +37,8 @@ def configuration(env):
             raise QualificationError(f"Invalid {key}.")
     if not re.fullmatch(r"[0-9a-f]{40}", env.get("CI_COMMIT_SHA", "")):
         raise QualificationError("Invalid qualification source SHA.")
+    if "CI_COMMIT_SHORT_SHA" in env and env["CI_COMMIT_SHORT_SHA"] != env["CI_COMMIT_SHA"][:8]:
+        raise QualificationError("Qualification short SHA does not match source SHA.")
     return {
         "source_sha": env["CI_COMMIT_SHA"],
         "pipeline_id": env["CI_PIPELINE_ID"],
@@ -116,20 +118,21 @@ def package(root, tools, state, env):
     if native_x86_64 is None or native_arm64 is None or native_armv7 is None:
         raise QualificationError("Missing validated emulator, ARM64 or ARMv7 native checksum.")
     iid = state["pipeline_iid"]
+    version_name = f"5.9.0-p{iid}+{state['source_sha'][:8]}"
     specs = [
         (f"build/emulator-apks/WearTAK-Plugin-Aster-5.9.0-p{iid}.apk",
          f"WearTAK-Plugin-Aster-5.9.0-qualification-p{iid}.apk",
-         ("com.weartak.plugin.aster", iid, "5.9.0"), native_x86_64, "x86_64"),
+         ("com.weartak.plugin.aster", iid, version_name), native_x86_64, "x86_64"),
         (f"build/emulator-apks/aster-pilot-peer.apk", f"aster-pilot-peer-qualification-p{iid}.apk",
          ("com.weartak.aster.eval", "1", "0.1-evaluation"), native_x86_64, "x86_64"),
         (f"build/emulator-apks/aster-sdk-host-probe.apk", f"aster-sdk-host-probe-qualification-p{iid}.apk",
          ("com.weartak.plugin.aster.hosttest", "1", "0.1.0-test"), None, None),
         (f"build/qualification-inputs/WearTAK-Plugin-Aster-5.9.0-arm64-p{iid}.apk",
          f"WearTAK-Plugin-Aster-5.9.0-arm64-qualification-p{iid}.apk",
-         ("com.weartak.plugin.aster", iid, "5.9.0"), native_arm64, "arm64-v8a"),
+         ("com.weartak.plugin.aster", iid, version_name), native_arm64, "arm64-v8a"),
         (f"build/qualification-inputs/WearTAK-Plugin-Aster-5.9.0-armv7-p{iid}.apk",
          f"WearTAK-Plugin-Aster-5.9.0-armv7-qualification-p{iid}.apk",
-         ("com.weartak.plugin.aster", iid, "5.9.0"), native_armv7, "armeabi-v7a"),
+         ("com.weartak.plugin.aster", iid, version_name), native_armv7, "armeabi-v7a"),
     ]
     for name in ("WEARTAK_RELEASE_KEYSTORE_FILE", "RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD"):
         if not env.get(name):

@@ -21,6 +21,7 @@ ENV = {
     "CI_PIPELINE_SOURCE": "api",
     "ASTER_SIGNED_QUALIFICATION": "true",
     "CI_COMMIT_SHA": "b" * 40,
+    "CI_COMMIT_SHORT_SHA": "bbbbbbbb",
     "CI_PIPELINE_ID": "10",
     "CI_PIPELINE_IID": "5",
     "CI_JOB_ID": "20",
@@ -43,7 +44,7 @@ class QualificationTest(unittest.TestCase):
         self.apk = self.root / "fixture.apk"
         self.write_apk(self.apk)
         self.certificates = f"Signer #1 certificate SHA-256 digest: {qualification.SIGNER}\n"
-        self.identity = ("com.weartak.plugin.aster", "5", "5.9.0")
+        self.identity = ("com.weartak.plugin.aster", "5", "5.9.0-p5+bbbbbbbb")
         self.badging = "package: name='%s' versionCode='%s' versionName='%s'\n" % self.identity
 
     def write_apk(self, path, native=True, abi="x86_64", library=None):
@@ -62,10 +63,19 @@ class QualificationTest(unittest.TestCase):
             ("CI_COMMIT_BRANCH", "feature"), ("CI_DEFAULT_BRANCH", "feature"),
             ("CI_COMMIT_REF_PROTECTED", "false"), ("ASTER_SIGNED_QUALIFICATION", "false"),
             ("CI_PIPELINE_SOURCE", "push"), ("CI_PIPELINE_SOURCE", "merge_request_event"),
-            ("CI_COMMIT_SHA", ""), ("CI_JOB_ID", "0"),
+            ("CI_COMMIT_SHA", ""), ("CI_COMMIT_SHA", "b" * 39),
+            ("CI_COMMIT_SHA", "B" * 40), ("CI_COMMIT_SHORT_SHA", "cccccccc"),
+            ("CI_COMMIT_SHORT_SHA", ""), ("CI_PIPELINE_IID", ""),
+            ("CI_PIPELINE_IID", "0"), ("CI_PIPELINE_IID", "05"), ("CI_JOB_ID", "0"),
         ):
             with self.subTest(key=key, value=value), self.assertRaises(qualification.QualificationError):
                 qualification.configuration(dict(ENV, **{key: value}))
+        for key in ("CI_PIPELINE_IID", "CI_COMMIT_SHA"):
+            with self.subTest(missing=key), self.assertRaises(qualification.QualificationError):
+                qualification.configuration({name: value for name, value in ENV.items() if name != key})
+        self.assertEqual(qualification.configuration(ENV), qualification.configuration({
+            name: value for name, value in ENV.items() if name != "CI_COMMIT_SHORT_SHA"
+        }))
 
     def test_wrong_or_additional_signer_never_qualifies(self):
         for certificates in (
@@ -81,6 +91,9 @@ class QualificationTest(unittest.TestCase):
             qualification.verify_apk(self.apk, Path("tools"), self.identity, self.native_hash, "x86_64")
         for identity, native_hash in (
             (("wrong.package", "5", "5.9.0"), self.native_hash),
+            (("com.weartak.plugin.aster", "5", "5.9.0"), self.native_hash),
+            (("com.weartak.plugin.aster", "5", "5.9.0-p5+cccccccc"), self.native_hash),
+            (("com.weartak.plugin.aster", "5", "5.9.0-p4+bbbbbbbb"), self.native_hash),
             (("com.weartak.plugin.aster", "5", "0.1.0-evaluation"), self.native_hash),
             (self.identity, "0" * 64),
             (self.identity, None),
@@ -216,6 +229,8 @@ class QualificationTest(unittest.TestCase):
             self.assertFalse(record["publication"])
             self.assertFalse(record["operational"])
             self.assertFalse(record["watch_installation"])
+            if record["package"] == "com.weartak.plugin.aster":
+                self.assertEqual("5.9.0-p5+bbbbbbbb", record["version_name"])
             if "arm64-" in apk.name:
                 self.assertEqual("arm64-v8a", record["abi"])
             elif "armv7-" in apk.name:

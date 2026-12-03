@@ -66,7 +66,7 @@ class ReleaseTest(unittest.TestCase):
         )
         self.apk.with_name(self.apk.name + ".provenance.txt").write_text(
             f"source_sha={STATE['source_sha']}\npipeline_id=10\npipeline_iid=5\njob_id=20\n"
-            "package=com.weartak.plugin.aster\nversion_name=5.9.0\nversion_code=5\n"
+            "package=com.weartak.plugin.aster\nversion_name=5.9.0-p5+bbbbbbbb\nversion_code=5\n"
             f"signer_sha256={release.SIGNER}\nchannel=evaluation\n",
         )
 
@@ -82,6 +82,7 @@ class ReleaseTest(unittest.TestCase):
             "CI_PIPELINE_ID": "10",
             "CI_PIPELINE_IID": "5",
             "CI_COMMIT_SHA": STATE["source_sha"],
+            "CI_COMMIT_SHORT_SHA": "bbbbbbbb",
             "ASTER_GITHUB_TOKEN": "synthetic-not-a-credential",
         }
         self.assertEqual(STATE, release.configuration(env))
@@ -90,10 +91,24 @@ class ReleaseTest(unittest.TestCase):
             ("CI_PROJECT_PATH", "fork/aster"),
             ("CI_COMMIT_REF_PROTECTED", "false"),
             ("CI_PIPELINE_SOURCE", "merge_request_event"),
+            ("CI_PIPELINE_IID", ""),
+            ("CI_PIPELINE_IID", "0"),
+            ("CI_PIPELINE_IID", "05"),
+            ("CI_COMMIT_SHA", ""),
+            ("CI_COMMIT_SHA", "b" * 39),
+            ("CI_COMMIT_SHA", "B" * 40),
+            ("CI_COMMIT_SHORT_SHA", "cccccccc"),
+            ("CI_COMMIT_SHORT_SHA", ""),
             ("ASTER_GITHUB_TOKEN", ""),
         ):
             with self.subTest(key=key), self.assertRaises(release.PublishError):
                 release.configuration(dict(env, **{key: invalid}))
+        for key in ("CI_PIPELINE_IID", "CI_COMMIT_SHA"):
+            with self.subTest(missing=key), self.assertRaises(release.PublishError):
+                release.configuration({name: value for name, value in env.items() if name != key})
+        self.assertEqual(STATE, release.configuration({
+            name: value for name, value in env.items() if name != "CI_COMMIT_SHORT_SHA"
+        }))
 
     def test_modified_binary_or_wrong_source_is_rejected(self):
         self.assertEqual((self.apk, self.digest), release.artifact(self.root, STATE))
@@ -111,9 +126,12 @@ class ReleaseTest(unittest.TestCase):
 
     def test_previous_version_provenance_is_rejected(self):
         provenance = self.apk.with_name(self.apk.name + ".provenance.txt")
-        provenance.write_text(provenance.read_text().replace("version_name=5.9.0", "version_name=0.1.0-evaluation"))
-        with self.assertRaises(release.PublishError):
-            release.artifact(self.root, STATE)
+        original = provenance.read_text()
+        for version in ("5.9.0", "5.9.0-p4+bbbbbbbb", "5.9.0-p5+cccccccc"):
+            with self.subTest(version=version):
+                provenance.write_text(original.replace("5.9.0-p5+bbbbbbbb", version))
+                with self.assertRaises(release.PublishError):
+                    release.artifact(self.root, STATE)
 
     def test_auth_preflight_does_not_read_artifacts_or_publish(self):
         api = FakeGitHub(self.apk, self.digest)

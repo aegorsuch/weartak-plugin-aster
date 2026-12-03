@@ -111,6 +111,8 @@ def configuration(env):
             raise PublishError(f"Invalid {key}.")
     if not re.fullmatch(r"[0-9a-f]{40}", env.get("CI_COMMIT_SHA", "")):
         raise PublishError("Invalid source SHA.")
+    if "CI_COMMIT_SHORT_SHA" in env and env["CI_COMMIT_SHORT_SHA"] != env["CI_COMMIT_SHA"][:8]:
+        raise PublishError("Short SHA does not match source SHA.")
     return {
         "source_sha": env["CI_COMMIT_SHA"],
         "pipeline_id": env["CI_PIPELINE_ID"],
@@ -131,7 +133,8 @@ def artifact(root, state):
         line.split("=", 1) for line in (directory / f"{name}.provenance.txt").read_text().splitlines()
     )
     expected = dict(state, pipeline_iid=str(state["pipeline_iid"]),
-                    package="com.weartak.plugin.aster", version_name="5.9.0",
+                    package="com.weartak.plugin.aster",
+                    version_name=f"5.9.0-p{state['pipeline_iid']}+{state['source_sha'][:8]}",
                     version_code=str(state["pipeline_iid"]), signer_sha256=SIGNER,
                     channel="evaluation")
     if any(provenance.get(key) != str(value) for key, value in expected.items()):
