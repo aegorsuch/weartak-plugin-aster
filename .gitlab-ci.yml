@@ -9,6 +9,13 @@ variables:
   KUBERNETES_MEMORY_LIMIT: "8Gi"
   GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle"
 
+cache:
+  key: "weartak-plugin-gradle-protected"
+  paths:
+    - .gradle/wrapper/
+    - .gradle/caches/
+  policy: pull-push
+
 workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
