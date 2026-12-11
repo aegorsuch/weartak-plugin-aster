@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.RemoteException
 import android.util.Log
 import com.weartak.plugin.aster.BuildConfig
+import com.weartak.plugin.aster.R
 import com.weartak.plugin.aster.transport.AsterTransportHostBinding
 import com.weartak.plugin.sdk.WearTakPluginContract
 import com.weartak.plugin.sdk.aidl.IWearTakHostCallback
@@ -56,7 +57,7 @@ class AsterWearTakPluginBinder(
 
     override fun getPluginInfo() = PluginInfoParcel(
         pluginId = BuildConfig.APPLICATION_ID,
-        displayName = "Aster",
+        displayName = context.getString(R.string.plugin_name),
         versionName = BuildConfig.VERSION_NAME,
         packageName = BuildConfig.APPLICATION_ID,
         description = "Experimental Aster Event persistence through the WearTAK plugin SDK.",
