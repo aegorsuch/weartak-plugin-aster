@@ -1,5 +1,6 @@
 package com.weartak.plugin.aster.service
 
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.Signature
@@ -7,6 +8,7 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
 import com.weartak.plugin.aster.BuildConfig
+import com.weartak.plugin.aster.ui.AsterPluginActivity
 import com.weartak.plugin.sdk.WearTakPluginContract
 import com.weartak.plugin.sdk.aidl.IWearTakHostCallback
 import com.weartak.plugin.sdk.aidl.IWearTakPlugin
@@ -45,6 +47,24 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AsterHostLifecycleTest {
+    @Test
+    fun launcherAndPluginNamesMatchBuildVariant() {
+        val context = RuntimeEnvironment.getApplication()
+        val expectedPluginName = if (BuildConfig.DEBUG) "Aster Dev" else "Aster"
+        val activity = context.packageManager.getActivityInfo(
+            ComponentName(context, AsterPluginActivity::class.java),
+            0,
+        )
+        assertEquals("WearTAK Plugin $expectedPluginName", activity.loadLabel(context.packageManager).toString())
+        assertEquals(expectedPluginName, context.applicationInfo.loadLabel(context.packageManager).toString())
+        val binder = AsterWearTakPluginBinder(PluginLifecycleMachine(), context)
+        try {
+            assertEquals(expectedPluginName, binder.pluginInfo.displayName)
+        } finally {
+            binder.closeIdentityWorker()
+        }
+    }
+
     @Test
     fun serviceDiscoveryAndActionFailuresAreReportedWithoutNativeRuntime() {
         val service = Robolectric.buildService(AsterWearTakPluginService::class.java).create()
