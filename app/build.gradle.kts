@@ -80,6 +80,14 @@ android {
         buildTypes.getByName("release").signingConfig = releaseSigning
     }
 
+    buildTypes.create("dev") {
+        initWith(buildTypes.getByName("release"))
+        applicationIdSuffix = ".dev"
+        manifestPlaceholders["bindPluginPermission"] = "com.weartak.wearos.dev.permission.BIND_PLUGIN"
+        signingConfig = null
+        matchingFallbacks += listOf("release")
+    }
+
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
@@ -111,6 +119,7 @@ android {
 dependencies {
     debugImplementation(files("libs/weartak-plugin-sdk-debug.aar"))
     releaseImplementation(files("libs/weartak-plugin-sdk-release.aar"))
+    "devImplementation"(files("libs/weartak-plugin-sdk-release.aar"))
     implementation(project(":spike:android"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

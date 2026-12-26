@@ -50,12 +50,21 @@ class AsterHostLifecycleTest {
     @Test
     fun launcherAndPluginNamesMatchBuildVariant() {
         val context = RuntimeEnvironment.getApplication()
-        val expectedPluginName = if (BuildConfig.DEBUG) "Aster Dev" else "Aster"
+        val expectedPluginName = when (BuildConfig.BUILD_TYPE) {
+            "dev" -> "Aster Dev (Evaluation)"
+            "debug" -> "Aster Dev"
+            else -> "Aster"
+        }
+        val expectedActivityName = if (BuildConfig.BUILD_TYPE == "dev") {
+            "WearTAK Plugin Aster Dev"
+        } else {
+            "WearTAK Plugin $expectedPluginName"
+        }
         val activity = context.packageManager.getActivityInfo(
             ComponentName(context, AsterPluginActivity::class.java),
             0,
         )
-        assertEquals("WearTAK Plugin $expectedPluginName", activity.loadLabel(context.packageManager).toString())
+        assertEquals(expectedActivityName, activity.loadLabel(context.packageManager).toString())
         assertEquals(expectedPluginName, context.applicationInfo.loadLabel(context.packageManager).toString())
         val binder = AsterWearTakPluginBinder(PluginLifecycleMachine(), context)
         try {
