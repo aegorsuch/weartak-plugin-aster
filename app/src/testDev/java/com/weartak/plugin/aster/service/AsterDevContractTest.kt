@@ -27,6 +27,6 @@ class AsterDevContractTest {
         assertEquals("com.weartak.wearos.dev.permission.BIND_PLUGIN", service.permission)
         assertTrue(service.exported)
         assertEquals(0, context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE)
-        assertEquals("Aster Dev (Evaluation)", context.getString(R.string.plugin_name))
+        assertEquals("Aster Dev", context.getString(R.string.plugin_name))
     }
 }

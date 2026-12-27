@@ -51,7 +51,7 @@ class AsterHostLifecycleTest {
     fun launcherAndPluginNamesMatchBuildVariant() {
         val context = RuntimeEnvironment.getApplication()
         val expectedPluginName = when (BuildConfig.BUILD_TYPE) {
-            "dev" -> "Aster Dev (Evaluation)"
+            "dev" -> "Aster Dev"
             "debug" -> "Aster Dev"
             else -> "Aster"
         }
